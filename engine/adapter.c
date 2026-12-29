@@ -6,19 +6,31 @@
 #include <errno.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#define SECTION ".section __TEXT,__const\n"
+#else
+#define SECTION ".section .rodata\n.global _image_start, _image_end\n"
+#define image_start _image_start
+#define image_end _image_end
+#define strip_start _strip_start
+#define strip_end _strip_end
+#endif
 #if HUSK_PYTHON
 #define IMAGE ".runtime/py.cwasm"
-static const char *argv[] = {"python", "-I", "-S", "-"};
+static const char *argv[] = {"python", "-I", "-B", "-S", "-"};
 #else
 #define IMAGE ".runtime/js.cwasm"
 static const char *argv[] = {"qjs", "-m", "-"};
 #endif
-__asm__(".section __TEXT,__const\n"
+__asm__(SECTION
         ".p2align 14\n_image_start:\n.incbin \"" IMAGE "\"\n_image_end:\n");
 extern const unsigned char image_start[], image_end[];
 
 #if HUSK_TYPESCRIPT
-__asm__(".section __TEXT,__const\n"
+__asm__(SECTION
+#ifndef __APPLE__
+        ".global _strip_start, _strip_end\n"
+#endif
         ".p2align 14\n_strip_start:\n.incbin \".runtime/strip.cwasm\"\n_strip_end:\n");
 extern const unsigned char strip_start[], strip_end[];
 #endif
@@ -69,6 +81,8 @@ int64_t husk_execute(uint8_t mode, uint8_t rpc, uint64_t fuel, uint64_t memory,
     int64_t result = -5;
     wasm_config_t *cfg = wasm_config_new();
     wasmtime_config_consume_fuel_set(cfg, true);
+    wasmtime_config_memory_reservation_set(cfg, 67108864);
+    wasmtime_config_memory_guard_size_set(cfg, 65536);
     wasm_engine_t *engine = wasm_engine_new_with_config(cfg);
     if (!engine) return result;
     wasmtime_linker_t *linker = wasmtime_linker_new(engine);
@@ -83,8 +97,15 @@ int64_t husk_execute(uint8_t mode, uint8_t rpc, uint64_t fuel, uint64_t memory,
     if ((error = wasmtime_module_deserialize(engine, start,
             (uintptr_t)end - (uintptr_t)start, &module))) goto done;
 
-    // WASI defaults: no preopened directories, env, or inherited streams.
+    // Only CPython gets the read-only packaged standard library.
     wasi_config_t *wasi = wasi_config_new();
+#if HUSK_PYTHON
+    const char *lib = getenv("HUSK_STDLIB");
+    if (!lib || !wasi_config_preopen_dir(wasi, lib, "/lib", false)) {
+        wasi_config_delete(wasi);
+        goto done;
+    }
+#endif
     bool configured;
     if (rpc) {
         // -e/-c takes the wrapper, leaving the guest input stream for replies.
@@ -94,7 +115,7 @@ int64_t husk_execute(uint8_t mode, uint8_t rpc, uint64_t fuel, uint64_t memory,
             goto done;
         }
 #if HUSK_PYTHON
-        const char *args[] = {"python","-I","-S","-c",script};
+        const char *args[] = {"python","-I","-B","-S","-c",script};
 #else
         const char *args[] = {"qjs","--std","-e",script};
 #endif

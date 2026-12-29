@@ -93,8 +93,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let py: u8 = if r.language == "python" { 1 } else { 0 }
         // The filesystem profile also pays for the guest text codecs on each transfer.
         let fuel: u64 = if r.files && r.rpc {
-            if py == 1 { 4000000000 } else { 1000000000 }
-        } else if py == 1 { 1000000000 } else { 100000000 }
+            if py == 1 { 6000000000 } else { 1000000000 }
+        } else if py == 1 { 4000000000 } else { 100000000 }
         let memory: u64 = if py == 1 { 67108864 } else { 16777216 }
         let script = std.bytes.of_str(program(r))
         let out = Vec.filled<u8>(r.output + 1, 0)

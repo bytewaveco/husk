@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { execute, type Request, type Result, type Runner } from "./core.ts";
 import { Denied } from "./broker.ts";
 export type { Request, Result, Failure, Json } from "./core.ts";
@@ -5,10 +6,13 @@ export type { Request, Result, Failure, Json } from "./core.ts";
 // No guest state or subprocess survives a request. Use manual suspensions so
 // host() has synchronous Python semantics even for async application handlers.
 const monty: Runner = async ({ code, input, signal, deadline, dispatch, limit }) => {
-  const { Monty, MontyComplete, FunctionSnapshot } = await import("@pydantic/monty");
+  const { Monty, MontyComplete, FunctionSnapshot, MontyCrashedError, MontyDisconnectError } =
+    await import("@pydantic/monty");
   signal.throwIfAborted();
   const seconds = Math.max(0.001, (deadline - performance.now()) / 1000);
   const pool = await Monty.create({
+    binaryPath: fileURLToPath(import.meta.resolve("husk/worker-monty")),
+    minProcesses: 0,
     maxProcesses: 1,
     maxCheckoutsPerWorker: 1,
     requestTimeout: seconds,
@@ -73,6 +77,9 @@ const monty: Runner = async ({ code, input, signal, deadline, dispatch, limit })
       return { ok: true, data: state.output };
     } catch (error) {
       if (error instanceof Denied) throw error;
+      if (error instanceof MontyCrashedError)
+        return { ok: false, error: error.timedOut ? "timeout" : "runtime" };
+      if (error instanceof MontyDisconnectError) return { ok: false, error: "runtime" };
       if (error instanceof Error && error.message === "overflow")
         return { ok: false, error: "overflow" };
       if (error instanceof Error && "typeName" in error && error.typeName === "TimeoutError")

@@ -4,6 +4,10 @@ Package {
     caps: [.Stdio]
     ffi: Ffi {
         symbols: ["husk_execute"]
+        linux: Link {
+            lib_dirs: ["vendor"]
+            libs: ["husk_adapter", "wasmtime", "dl", "pthread", "m"]
+        }
         macos: Link {
             lib_dirs: ["vendor"]
             libs: ["husk_adapter", "wasmtime", "iconv"]

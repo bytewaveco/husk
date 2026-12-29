@@ -50,17 +50,40 @@ const statuses: Record<number, Failure> = {
   6: "syntax",
 };
 
-async function serve(pipe: Duplex, dispatch: Dispatch) {
+// Large frames must be flat text transfers. Bound the amount of structure
+// before JSON.parse allocates objects in the trusted Node process.
+function checkFrame(buffer: Buffer) {
+  let quoted = false;
+  let depth = 0;
+  let tokens = 0;
+  for (let i = 1; i < buffer.length; i++) {
+    const c = buffer[i];
+    if (quoted && c === 92) {
+      i++;
+      continue;
+    }
+    if (c === 34) quoted = !quoted;
+    if (quoted) continue;
+    if (c === 91 || c === 123) {
+      if (++depth > 65) throw new Denied();
+    } else if (c === 93 || c === 125) depth--;
+    else if (c === 44 && ++tokens > 32770) throw new Denied();
+    if (buffer.length > 400000 && (depth > 1 || tokens > 2)) throw new Denied();
+  }
+}
+
+async function serve(pipe: Duplex, dispatch: Dispatch, files: boolean) {
   let chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of pipe) {
     const part: Buffer = chunk;
-    if ((size += part.length) > 26214400) throw new Denied();
+    if ((size += part.length) > (files ? 26214400 : 400000)) throw new Denied();
     chunks.push(part);
     const end = part.indexOf(10);
     if (end === -1) continue;
     const buffer = Buffer.concat(chunks, size);
     if (end !== part.length - 1 || buffer[0] !== 64) throw new Denied();
+    checkFrame(buffer);
     const frame: unknown = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(1, -1)),
     );
@@ -74,11 +97,11 @@ async function serve(pipe: Duplex, dispatch: Dispatch) {
 }
 
 export function wasm(worker: string, language: string): Runner {
-  return ({ code, input, limit, signal, dispatch, files }) =>
+  return ({ code, input, limit, signal, dispatch, files, deadline }) =>
     new Promise((resolve) => {
       signal.throwIfAborted();
       const child = spawn(fileURLToPath(import.meta.resolve(worker)), [], {
-        env: {},
+        env: { HUSK_WALL_MS: String(Math.max(1, Math.ceil(deadline - performance.now()))) },
         cwd: "/",
         stdio: ["pipe", "pipe", "ignore", dispatch ? "pipe" : "ignore"],
       });
@@ -108,7 +131,7 @@ export function wasm(worker: string, language: string): Runner {
       if (dispatch) {
         if (!(pipe instanceof Duplex)) fail();
         else
-          serving = serve(pipe, dispatch).catch(() => {
+          serving = serve(pipe, dispatch, files).catch(() => {
             failed = "denied";
             kill();
           });
@@ -123,10 +146,11 @@ export function wasm(worker: string, language: string): Runner {
         }
         chunks.push(chunk);
       });
-      child.once("close", async (status) => {
+      child.once("close", async (status, termination) => {
         // Settle the final dispatch before exporting files or ending the request.
         await serving;
         signal.removeEventListener("abort", cancel);
+        if (termination === "SIGALRM") phase = settle(phase, "timeout");
         phase = settle(phase, "closed");
         if (phase !== "closed" && phase !== "running") return resolve({ ok: false, error: phase });
         if (status !== 0 || failed)
@@ -170,6 +194,7 @@ export async function execute(request: Request, runner: Runner): Promise<Result>
   const cancel = () => controller.abort("cancelled");
   signal?.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(() => controller.abort("timeout"), timeoutMs);
+  const files = !!request.filesystem;
   let broker: ReturnType<typeof startBroker> | undefined;
   async function perform(): Promise<Result> {
     const payload = encodeInput(input);
@@ -185,7 +210,7 @@ export async function execute(request: Request, runner: Runner): Promise<Result>
       signal: controller.signal,
       limit,
       deadline,
-      files: !!request.filesystem,
+      files,
       dispatch: broker?.dispatch,
     });
     if (!result.ok) return result;
@@ -197,7 +222,7 @@ export async function execute(request: Request, runner: Runner): Promise<Result>
       return { ok: false, error: "guest" };
     }
     if (!isJson(value)) return { ok: false, error: "guest" };
-    if (request.filesystem && broker) return { ok: true, value, files: await broker.finish() };
+    if (files && broker) return { ok: true, value, files: await broker.finish() };
     return { ok: true, value };
   }
   try {

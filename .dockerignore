@@ -1,0 +1,17 @@
+**
+!package*.json
+!tsconfig*.json
+!*.ts
+!README.md
+!sdk/*.ts
+!tools/*.mjs
+!test/*.ts
+!test/*.c
+!isolation/*.c
+!isolation/*.h
+!engine/*.blood
+!engine/*.c
+!broker/*.blood
+!strip/Cargo.*
+!strip/src/*.rs
+!notices/*

@@ -38,9 +38,10 @@ try {
     const path = join(dir, "node_modules/husk");
     const languages = target === "all" ? Object.keys(cases) : [target];
     assert.deepEqual(
-      readdirSync(join(path, "bin")).sort(),
+      readdirSync(join(path, "bin", "native")).sort(),
       [
         "husk-broker",
+        ...(languages.includes("python") ? ["husk-monty"] : []),
         ...languages
           .map((l) => cases[l][2])
           .filter((n) => n && !(n === "js" && target === "all"))
@@ -66,7 +67,7 @@ try {
       import {limits} from "husk/core"
       assert.equal(limits.hostCalls,64)
       const result=await run({code:${JSON.stringify(script)},filesystem:filesystem({files:{"/input/name":"test"},outputs:[]}),host:{test:capability({parse:v=>v,run:v=>v+"!",result:v=>v})}})
-      assert.equal(result.value,"test!")
+      assert.deepEqual(result,{ok:true,value:"test!",files:{}})
       `,
       );
       execFileSync(process.execPath, ["consumer.mjs"], { cwd: dir, timeout: 5000 });

@@ -15,7 +15,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
   const grants = new Map(Object.entries(request.host ?? {}));
   const maxCalls = request.maxHostCalls ?? 16;
   const files = fs?.files ?? [],
-    outputs = fs?.outputs ?? [];
+    outputs = [...(fs?.outputs ?? [])];
   if (
     grants.size > 64 ||
     !bounded(maxCalls, 64) ||
@@ -41,7 +41,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
     return { path, text };
   });
   const child = spawn(fileURLToPath(import.meta.resolve("husk/worker-broker")), [], {
-    env: {},
+    env: { HUSK_WALL_MS: String(Math.max(1, Math.ceil(deadline - performance.now()))) },
     cwd: "/",
     stdio: ["pipe", "pipe", "ignore"],
   });

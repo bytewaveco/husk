@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, copyFileSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 
-const { name, version, engines, type, sideEffects, devDependencies } = JSON.parse(
+const { name, version, engines, type, sideEffects, dependencies } = JSON.parse(
   readFileSync("package.json", "utf8"),
 );
 const targets = ["typescript", "javascript", "python", "cpython"];
@@ -15,6 +15,7 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir + "/bin", { recursive: true });
   mkdirSync(dir + "/sdk");
+  cpSync("notices", dir + "/notices", { recursive: true });
   const exports = { ".": "./sdk/" + (target === "all" ? "index" : target) + ".js" };
   Object.assign(exports, {
     "./core": "./sdk/public.js",
@@ -22,7 +23,21 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
     "./host": "./sdk/host.js",
     "./worker-broker": "./bin/husk-broker",
   });
-  copyFileSync("bin/husk-broker", dir + "/bin/husk-broker");
+  mkdirSync(dir + "/bin/native");
+  function workerFiles(name) {
+    for (const prefix of ["bin/", "bin/native/"])
+      copyFileSync(prefix + name, dir + "/" + prefix + name);
+  }
+  workerFiles("husk-broker");
+  if (languages.includes("cpython")) {
+    cpSync("bin/stdlib", dir + "/bin/stdlib", { recursive: true });
+    copyFileSync("bin/cpython-LICENSE", dir + "/bin/cpython-LICENSE");
+  }
+  if (languages.includes("python")) {
+    exports["./worker-monty"] = "./bin/husk-monty";
+    workerFiles("husk-monty");
+    copyFileSync("bin/monty-LICENSE", dir + "/bin/monty-LICENSE");
+  }
   for (const language of languages) {
     exports["./" + language] = "./sdk/" + language + ".js";
     if (language === "python") continue;
@@ -33,7 +48,7 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
     }
     const worker = "bin/husk-" + native;
     exports["./worker-" + native] = "./" + worker;
-    copyFileSync(worker, dir + "/" + worker);
+    workerFiles("husk-" + native);
   }
   for (const file of [
     "core",
@@ -65,10 +80,11 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
         sideEffects,
         engines,
         ...(languages.includes("python")
-          ? { dependencies: { "@pydantic/monty": devDependencies["@pydantic/monty"] } }
+          ? { dependencies: { "@pydantic/monty": dependencies["@pydantic/monty"] } }
           : {}),
-        os: ["darwin"],
-        cpu: ["arm64"],
+        os: [process.platform],
+        cpu: [process.arch],
+        ...(process.platform === "linux" ? { libc: ["glibc"] } : {}),
         exports,
       },
       null,
