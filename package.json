@@ -1,0 +1,38 @@
+{
+  "name": "husk",
+  "version": "0.2.0-dev.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./sdk/index.ts",
+    "./typescript": "./sdk/typescript.ts",
+    "./javascript": "./sdk/javascript.ts",
+    "./python": "./sdk/python.ts",
+    "./worker-js": "./bin/husk-js",
+    "./worker-py": "./bin/husk-py",
+    "./core": "./sdk/public.ts",
+    "./vfs": "./sdk/vfs.ts",
+    "./host": "./sdk/host.ts",
+    "./cpython": "./sdk/cpython.ts",
+    "./worker-ts": "./bin/husk-ts",
+    "./worker-broker": "./bin/husk-broker"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "check": "tsrs --noEmit",
+    "test": "node --test test/*.test.ts",
+    "laws": "pudding --strict",
+    "bench": "node bench/compare.mjs && node bench/report.mjs",
+    "test:packages": "node tools/verify-packages.mjs"
+  },
+  "devDependencies": {
+    "@bytewaveco/pudding": "0.1.0-beta.12",
+    "@pydantic/monty": "1.7.0",
+    "@types/node": "24.19.5",
+    "tsrs": "0.24.0-ts7.1.0-beta"
+  },
+  "engines": {
+    "node": ">=24.12"
+  }
+}

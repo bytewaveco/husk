@@ -1,0 +1,91 @@
+import { execute, type Request, type Result, type Runner } from "./core.ts";
+import { Denied } from "./broker.ts";
+export type { Request, Result, Failure, Json } from "./core.ts";
+
+// No guest state or subprocess survives a request. Use manual suspensions so
+// host() has synchronous Python semantics even for async application handlers.
+const monty: Runner = async ({ code, input, signal, deadline, dispatch, limit }) => {
+  const { Monty, MontyComplete, FunctionSnapshot } = await import("@pydantic/monty");
+  signal.throwIfAborted();
+  const seconds = Math.max(0.001, (deadline - performance.now()) / 1000);
+  const pool = await Monty.create({
+    maxProcesses: 1,
+    maxCheckoutsPerWorker: 1,
+    requestTimeout: seconds,
+  });
+  try {
+    signal.throwIfAborted();
+    const session = await pool.checkout({
+      limits: {
+        maxFeedDurationSecs: Math.min(0.25, seconds),
+        maxMemory: 16000000,
+        maxSuspensions: 1100,
+        maxTotalSleepSecs: 0,
+      },
+      osPolicy: { sleep: "zero" },
+    });
+    try {
+      signal.throwIfAborted();
+      const program =
+        "import json\ndef __husk(input):\n    " +
+        code.replaceAll("\n", "\n    ") +
+        "\njson.dumps(__husk(json.loads(_input)), separators=(',',':'))";
+      let output = 0;
+      const unavailable = () => {
+        throw new Denied();
+      };
+      let state = await session.feedStart(program, {
+        inputs: { _input: input },
+        externalLookup: dispatch
+          ? { host: unavailable, read_text: unavailable, write_text: unavailable }
+          : {},
+        printCallback: (_stream, text) => {
+          output += Buffer.byteLength(text);
+          if (output > limit) throw Error("overflow");
+        },
+      });
+      while (!(state instanceof MontyComplete)) {
+        signal.throwIfAborted();
+        if (state instanceof FunctionSnapshot && dispatch) {
+          const name = state.functionName;
+          const [key, value] = state.args;
+          if (!state.isOsFunction && name === "host") {
+            state = await state.resume(await dispatch("host", key, value ?? null));
+            continue;
+          }
+          if (name === (state.isOsFunction ? "Path.read_text" : "read_text")) {
+            state = await state.resume(await dispatch("read", key, ""));
+            continue;
+          }
+          if (name === (state.isOsFunction ? "Path.write_text" : "write_text")) {
+            if (typeof value !== "string") throw new Denied();
+            await dispatch("write", key, value);
+            let length = 0;
+            for (const _char of value) length++;
+            state = await state.resume(length);
+            continue;
+          }
+        }
+        state = await state.resumeAuto();
+      }
+      if (output > limit) return { ok: false, error: "overflow" };
+      if (output || typeof state.output !== "string") return { ok: false, error: "guest" };
+      return { ok: true, data: state.output };
+    } catch (error) {
+      if (error instanceof Denied) throw error;
+      if (error instanceof Error && error.message === "overflow")
+        return { ok: false, error: "overflow" };
+      if (error instanceof Error && "typeName" in error && error.typeName === "TimeoutError")
+        return { ok: false, error: "fuel" };
+      return { ok: false, error: "guest" };
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await pool.close();
+  }
+};
+export function run(request: Request): Promise<Result> {
+  return execute(request, monty);
+}
+export { run as runPython };

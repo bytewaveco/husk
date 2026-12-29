@@ -1,0 +1,147 @@
+namespace broker
+
+@derive(std.Json)
+priv struct File { path: str, text: str }
+
+@derive(std.Json)
+priv struct Policy {
+    files: Vec<File>
+    outputs: Vec<str>
+    grants: Vec<str>
+    maxFiles: u64
+    maxBytes: u64
+    maxOps: u64
+    maxCalls: u64
+}
+
+@derive(std.Json)
+priv struct Command { op: str, name: str, data: str }
+
+priv struct State {
+    policy: Policy
+    bytes: u64
+    ops: u64
+    calls: u64
+}
+
+priv fn path_ok(path: str) -> bool {
+    if path.len() > 256 || !(path.starts_with("/input/") || path.starts_with("/output/") || path.starts_with("/tmp/")) { return false }
+    for part in path[1..path.len()].clone().split("/") {
+        if part == "" || part == "." || part == ".." { return false }
+    }
+    for b in path.chars() {
+        if b < 32 || b == 92 || b == 127 { return false }
+    }
+    true
+}
+
+priv fn initialize(move p: Policy) -> Option<State> {
+    if p.maxBytes > 4194304 || p.maxFiles > 256 || p.maxOps > 1024 || p.maxCalls > 64 ||
+        p.grants.len() > 64 || p.outputs.len() > 256 || p.files.len() > p.maxFiles { return .None }
+    for path in p.outputs {
+        if !path_ok(path) || !path.starts_with("/output/") { return .None }
+    }
+    let bytes: u64 = 0
+    for i in 0..p.files.len() {
+        let f = p.files[i]
+        if !path_ok(f.path) || !(f.path.starts_with("/input/") || p.outputs.contains(f.path)) { return .None }
+        for j in 0..i {
+            if p.files[j].path == f.path { return .None }
+        }
+        bytes += f.text.len()
+        if bytes > p.maxBytes { return .None }
+    }
+    .Some(State { policy: move p, bytes, ops: 0, calls: 0 })
+}
+
+priv fn handle(mut s: State, cmd: Command) -> str {
+    if cmd.op == "host" {
+        if s.calls >= s.policy.maxCalls || !s.policy.grants.contains(cmd.name) { return "null" }
+        s.calls += 1
+        return "true"
+    }
+    if cmd.op == "finish" {
+        let out: Vec<File> = []
+        for file in s.policy.files {
+            if s.policy.outputs.contains(file.path) {
+                out.push(File { path: file.path.clone(), text: file.text.clone() })
+            }
+        }
+        return std.json.encode(out)
+    }
+    if s.ops >= s.policy.maxOps || !path_ok(cmd.name) { return "null" }
+    s.ops += 1
+    if cmd.op == "read" {
+        for file in s.policy.files {
+            if file.path == cmd.name { return std.json.encode(file.text) }
+        }
+        return "null"
+    }
+    if cmd.op != "write" || !(cmd.name.starts_with("/tmp/") || s.policy.outputs.contains(cmd.name)) { return "null" }
+    for file in mut s.policy.files {
+        if file.path == cmd.name {
+            let total = s.bytes - file.text.len() + cmd.data.len()
+            if total > s.policy.maxBytes { return "null" }
+            file.text = cmd.data.clone()
+            s.bytes = total
+            return "true"
+        }
+    }
+    if s.policy.files.len() >= s.policy.maxFiles || s.bytes + cmd.data.len() > s.policy.maxBytes { return "null" }
+    s.bytes += cmd.data.len()
+    s.policy.files.push(File { path: cmd.name.clone(), text: cmd.data.clone() })
+    "true"
+}
+
+// Strict lockstep: one newline-terminated command outstanding at a time.
+priv fn receive() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.new()
+    while line.len() <= 26214400 {
+        let chunk = std.bytes.Bytes.with_capacity(16384)
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0 { return "" }
+        line.push_bytes(chunk.view_of())
+        if chunk.view_of()[n-1] == 10 {
+            return line.to_str() catch { std.Malformed { .. } => "invalid" }
+        }
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let p: Policy = std.json.decode(receive()?) catch { std.json.Bad { .. } => return 1, _ => ? }
+    let .Some(s) = initialize(move p) else { return 1 }
+    std.sys.Stdio.write_out("true\n")?
+    for _i in 0..1089 {
+        let cmd: Command = std.json.decode(receive()?) catch { std.json.Bad { .. } => return 1, _ => ? }
+        let response = handle(mut s, cmd)
+        std.sys.Stdio.write_out(response)?
+        std.sys.Stdio.write_out("\n")?
+        if cmd.op == "finish" || response == "null" { return 0 }
+    }
+    1
+}
+
+test "only rooted canonical file keys" {
+    assert path_ok("/input/a.txt")
+    assert !path_ok("/tmp/../bad")
+    assert !path_ok("/output//bad")
+    assert !path_ok("/tmp/")
+}
+
+test "replacements charge only current content and preserve the last good write" {
+    let p = Policy { files: [], outputs: ["/output/a"], grants: ["lookup"], maxFiles: 1, maxBytes: 3, maxOps: 6, maxCalls: 1 }
+    let .Some(s) = initialize(move p) else { assert false
+        return }
+    let write = Command { op: "write", name: "/output/a", data: "abc" }
+    assert handle(mut s, write) == "true"
+    write.data = "雪"
+    assert handle(mut s, write) == "true"
+    write.data = "snow"
+    assert handle(mut s, write) == "null"
+    assert s.bytes == 3
+    assert handle(mut s, Command { op: "read", name: "/output/a", data: "" }) == std.json.encode("雪")
+    let call = Command { op: "host", name: "lookup", data: "" }
+    assert handle(mut s, call) == "true"
+    assert handle(mut s, call) == "null"
+}

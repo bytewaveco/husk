@@ -1,0 +1,16 @@
+[package]
+name = "husk-strip"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+serde = "=1.0.219"
+swc_fast_ts_strip = "=23.0.2"
+swc_common = "13.0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

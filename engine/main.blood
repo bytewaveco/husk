@@ -1,0 +1,119 @@
+namespace husk
+
+
+priv extern service Runtime {
+    fn execute(mode: u8, rpc: u8, fuel: u64, memory: u64, program: [u8], mut output: [u8]) -> i64 = "husk_execute"
+}
+
+@derive(std.Json)
+priv struct Request {
+    rpc: bool
+    files: bool
+    language: str
+    source: str
+    input: str
+    output: u64
+}
+
+priv fn admitted(r: Request) -> bool {
+    (r.language == "javascript" || r.language == "typescript" || r.language == "python") &&
+        r.source.len() > 0 && r.source.len() <= 65536 &&
+        r.input.len() <= 65536 && r.output > 0 && r.output <= 262144
+}
+
+priv fn program(r: Request) -> str {
+    let data = std.json.encode(r.input)
+    let code = std.json.encode(r.source)
+    if r.language == "python" {
+        let bridge = if r.rpc { """
+import pathlib, sys
+def _rpc(op, name, data=""):
+    sys.stderr.write("@" + json.dumps([op, name, data]) + chr(10))
+    sys.stderr.flush()
+    return json.loads(sys.stdin.readline())
+def host(name, value=None):
+    return _rpc("host", name, value)
+def read_text(path):
+    return _rpc("read", str(path))
+def write_text(path, text):
+    _rpc("write", str(path), text)
+    return len(text)
+pathlib.Path.read_text = read_text
+pathlib.Path.write_text = write_text
+""" } else { "" }
+        return """
+import ast, json
+$bridge
+input = json.loads($data)
+tree = ast.parse("def run(): pass")
+tree.body[0].body = ast.parse($code).body or [ast.Pass()]
+exec(compile(ast.fix_missing_locations(tree), "<guest>", "exec"))
+print(json.dumps(run(), allow_nan=False, separators=(",", ":")))
+"""
+    }
+    if r.rpc {
+        return """
+(async () => {
+const rpc = (op, name, data="") => {
+    std.err.puts("@"+JSON.stringify([op,name,data])+String.fromCharCode(10));
+    std.err.flush();
+    return JSON.parse(std.in.getline());
+};
+const fs = {readText: name => rpc("read", name), writeText: (name,text) => rpc("write",name,text)};
+const host = (name,data=null) => rpc("host",name,data);
+const run = Object.getPrototypeOf(async function(){}).constructor("input","fs","host", $code);
+print(JSON.stringify(await run(JSON.parse($data),fs,host)));
+})();
+"""
+    }
+    return """
+const input = JSON.parse($data);
+const run = Object.getPrototypeOf(async function(){}).constructor("input", $code);
+const value = await run(input);
+print(JSON.stringify(value));
+"""
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, Runtime } {
+        let bytes = std.sys.Stdio.read_all_bytes(1048576)?
+        let s = bytes.to_str() catch { std.Malformed { .. } => return 1 }
+        let r: Request = std.json.decode(s) catch { std.json.Bad { .. } => return 1 }
+        if !admitted(r) { return 1 }
+        if r.language == "typescript" {
+            let stripped = Vec.filled<u8>(65536, 0)
+            let src = std.bytes.of_str(r.source)
+            let size = Runtime.execute(2, 0, 300000000, 33554432, src, mut stripped.items.slice_mut(0, 65536))
+            if size == -4 { return 4 }
+            if size == -5 { return 5 }
+            if size <= 0 || size > 65536 { return 6 }
+            r.source = std.text.from_utf8_slice(stripped.view_of()[0..size.to_u64()]) catch { std.Malformed { .. } => return 6 }
+        }
+        let rpc: u8 = if r.rpc { 1 } else { 0 }
+        let py: u8 = if r.language == "python" { 1 } else { 0 }
+        // The filesystem profile also pays for the guest text codecs on each transfer.
+        let fuel: u64 = if r.files && r.rpc {
+            if py == 1 { 4000000000 } else { 1000000000 }
+        } else if py == 1 { 1000000000 } else { 100000000 }
+        let memory: u64 = if py == 1 { 67108864 } else { 16777216 }
+        let script = std.bytes.of_str(program(r))
+        let out = Vec.filled<u8>(r.output + 1, 0)
+        let n = Runtime.execute(py, rpc, fuel, memory, script, mut out.items.slice_mut(0, r.output + 1))
+        if n < 0 { return (0 - n).to_u8() }
+        if n == 0 || n.to_u64() > out.len() { return 2 }
+        let end = n.to_u64()
+        if out[end - 1] != 10 { return 2 }
+        std.sys.Stdio.write_out(out.view_of()[0..end - 1])?
+        0
+    }
+}
+
+test "admission rejects invalid size and language" {
+    let r = Request { files: false, rpc: false, language: "python", source: "pass", input: "null", output: 262144 }
+    assert admitted(r)
+    r.output += 1
+    assert !admitted(r)
+    r.output = 1
+    r.language = "shell"
+    assert !admitted(r)
+}

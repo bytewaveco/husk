@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Husk and PlanE Agent OS execution times</title>
+<style>
+body{margin:0 auto;max-width:800px;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,.heading{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+strong{font-size:15px}section{padding:13px 0;border-bottom:1px solid var(--border,#8884)}
+header{margin-bottom:8px}header span,p{font-size:12px;color:var(--muted-foreground,#777)}
+.row{display:grid;grid-template-columns:80px 1fr 80px;align-items:center;min-height:24px;gap:8px;font-size:13px}
+.track{background:var(--secondary,#8882);border-radius:3px;overflow:hidden}
+.track div{height:10px;border-radius:3px}b{text-align:right;font-weight:500}
+button{font:inherit;font-size:12px;border:1px solid var(--border,#8885);color:inherit;background:transparent;padding:4px 10px;border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:var(--foreground,#333);color:var(--background,#fff)}
+</style>
+<div class="heading"><strong>Time to return a result</strong><div><button aria-pressed="true">Median</button> <button aria-pressed="false">P95</button></div></div>
+<main><section><header><strong>TypeScript</strong><span>37.1× as fast as pool</span></header>
+    <div class="row"><span>Husk</span><div class="track"><div style="width:2.6768303317582447%;background:var(--chart-2,#17997f)"></div></div><b>5.5 ms</b></div><div class="row"><span>PlanE pool</span><div class="track"><div style="width:99.40146505430987%;background:var(--chart-1,#547cd0)"></div></div><b>204.7 ms</b></div><div class="row"><span>PlanE fresh</span><div class="track"><div style="width:100%;background:var(--chart-4,#988BBC)"></div></div><b>206.0 ms</b></div></section><section><header><strong>Python (Monty)</strong><span>386.4× as fast as pool</span></header>
+    <div class="row"><span>Husk</span><div class="track"><div style="width:0.2586200986312843%;background:var(--chart-2,#17997f)"></div></div><b>2.7 ms</b></div><div class="row"><span>PlanE pool</span><div class="track"><div style="width:99.93597854760695%;background:var(--chart-1,#547cd0)"></div></div><b>1043.3 ms</b></div><div class="row"><span>PlanE fresh</span><div class="track"><div style="width:100%;background:var(--chart-4,#988BBC)"></div></div><b>1043.9 ms</b></div></section><section><header><strong>JavaScript</strong><span>54.0× as fast as pool</span></header>
+    <div class="row"><span>Husk</span><div class="track"><div style="width:1.8534348792871176%;background:var(--chart-2,#17997f)"></div></div><b>3.6 ms</b></div><div class="row"><span>PlanE pool</span><div class="track"><div style="width:100%;background:var(--chart-1,#547cd0)"></div></div><b>196.5 ms</b></div><div class="row"><span>PlanE fresh</span><div class="track"><div style="width:98.33189018646495%;background:var(--chart-4,#988BBC)"></div></div><b>193.2 ms</b></div></section></main><main hidden><section><header><strong>TypeScript</strong><span>38.2× as fast as pool</span></header>
+    <div class="row"><span>Husk</span><div class="track"><div style="width:2.6146194948047006%;background:var(--chart-2,#17997f)"></div></div><b>5.9 ms</b></div><div class="row"><span>PlanE pool</span><div class="track"><div style="width:100%;background:var(--chart-1,#547cd0)"></div></div><b>226.2 ms</b></div><div class="row"><span>PlanE fresh</span><div class="track"><div style="width:95.87383902142014%;background:var(--chart-4,#988BBC)"></div></div><b>216.9 ms</b></div></section><section><header><strong>Python (Monty)</strong><span>331.9× as fast as pool</span></header>
+    <div class="row"><span>Husk</span><div class="track"><div style="width:0.29976240599465853%;background:var(--chart-2,#17997f)"></div></div><b>3.2 ms</b></div><div class="row"><span>PlanE pool</span><div class="track"><div style="width:99.47962318383827%;background:var(--chart-1,#547cd0)"></div></div><b>1075.6 ms</b></div><div class="row"><span>PlanE fresh</span><div class="track"><div style="width:100%;background:var(--chart-4,#988BBC)"></div></div><b>1081.2 ms</b></div></section><section><header><strong>JavaScript</strong><span>52.3× as fast as pool</span></header>
+    <div class="row"><span>Husk</span><div class="track"><div style="width:1.913161903762144%;background:var(--chart-2,#17997f)"></div></div><b>3.9 ms</b></div><div class="row"><span>PlanE pool</span><div class="track"><div style="width:100%;background:var(--chart-1,#547cd0)"></div></div><b>202.6 ms</b></div><div class="row"><span>PlanE fresh</span><div class="track"><div style="width:98.82732745721366%;background:var(--chart-4,#988BBC)"></div></div><b>200.2 ms</b></div></section></main>
+<p>Apple M6 · Node v24.22.1 · 30 runs per row · lower is better. Each language uses its own scale. PlanE runs Agent OS 0.4.8 with either a pooled handle or a fresh one. Each run sums 100 squares in a fresh environment without files or host calls. Monty supports a subset of Python. These timings emphasize startup and teardown.</p>
+<script>
+const buttons=document.querySelectorAll('button')
+buttons.forEach((b,i)=>b.onclick=()=>{buttons.forEach((other,j)=>other.setAttribute('aria-pressed',i===j));document.querySelectorAll('main').forEach((p,j)=>p.hidden=i!==j)})
+</script></html>
