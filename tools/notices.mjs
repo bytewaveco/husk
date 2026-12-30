@@ -36,7 +36,8 @@ for (const [dir, targets] of Object.entries(builds)) {
 // are copies of it, used only for crates that declare the same license.
 const upstream = [
   ["Apache-2.0 WITH LLVM-exception", /The (Wasmtime|Cranelift|Pulley) Project/, "notices/Wasmtime-LICENSE"],
-  ["Apache-2.0", /kdy1997/, "tools/licenses/swc"],
+  ["Apache-2.0", /github\.com\/swc-project\/swc/, "tools/licenses/swc"],
+  ["Apache-2.0", /github\.com\/dudykr\/ddbase/, "tools/licenses/ddbase"],
   ["MIT", /github\.com\/Nugine\/simd/, "tools/licenses/nugine-simd"],
 ];
 const groups = new Map();
