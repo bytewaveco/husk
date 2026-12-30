@@ -1,17 +1,37 @@
 // Publish the archives CI built: the native packages first, then the SDK that
-// depends on them. Rerunning after a partial failure skips what is already up.
+// depends on them. Rerunning the same archives finishes a partial release.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const dryRun = process.argv.includes("--dry-run");
 const { name, version, publishConfig } = JSON.parse(readFileSync("package.json", "utf8"));
 // Pass these explicitly: npm does not report publishConfig's tag for an archive.
 const options = ["--access", publishConfig.access, "--tag", publishConfig.tag ?? "latest"];
-const npm = (args, stdio = "inherit") => execFileSync("npm", args, { encoding: "utf8", stdio });
+const npm = (...args) => execFileSync("npm", args, { stdio: "inherit" });
+
+function view(spec, field) {
+  try {
+    const text = execFileSync("npm", ["view", spec, field, "--json"], { encoding: "utf8" });
+    return text.trim() ? JSON.parse(text) : undefined;
+  } catch (error) {
+    if (String(error.stdout).includes('"E404"')) return undefined;
+    throw error;
+  }
+}
+
+// Whether version a is older than b. A prerelease is older than its release.
+function older(a, b) {
+  const [[coreA, preA = "~"], [coreB, preB = "~"]] = [a, b].map((v) => v.split(/-(.*)/s));
+  const compare = (x, y) => x.localeCompare(y, "en", { numeric: true });
+  if (coreA !== coreB) return compare(coreA, coreB) < 0;
+  if (preA === "~" || preB === "~") return preA !== "~" && preB === "~";
+  return compare(preA, preB) < 0;
+}
 
 // Check every archive before uploading any: npm never frees a version once used.
 const packages = ["darwin-arm64", "linux-arm64", "linux-x64", "sdk"].map((suffix) => {
-  const archive = "dist/husk-" + suffix + ".tgz";
+  const archive = "./dist/husk-" + suffix + ".tgz";
   const manifest = JSON.parse(
     execFileSync("tar", ["-xzOf", archive, "package/package.json"], { encoding: "utf8" }),
   );
@@ -21,23 +41,25 @@ const packages = ["darwin-arm64", "linux-arm64", "linux-x64", "sdk"].map((suffix
   return { id, archive };
 });
 
-function published(id) {
-  try {
-    // npm prints a bare string instead of an array for a single version.
-    return [JSON.parse(npm(["view", id, "versions", "--json"], "pipe"))].flat().includes(version);
-  } catch (error) {
-    if (String(error.stdout).includes("E404")) return false;
-    throw error;
-  }
+if (dryRun) {
+  for (const { archive } of packages) npm("publish", archive, ...options, "--dry-run");
+  process.exit();
 }
 
-if (!dryRun && published(name)) throw Error(`${name}@${version} is already published`);
-for (const { id, archive } of packages) {
-  if (dryRun) npm(["publish", "./" + archive, ...options, "--dry-run"]);
-  else {
-    if (!published(id)) npm(["publish", "./" + archive, ...options]);
-    // Until there is a stable release, `latest` follows the newest candidate, so
-    // that a plain `npm install` does not get an older one.
-    npm(["dist-tag", "add", id + "@" + version, "latest"]);
-  }
+for (const item of packages) {
+  const integrity = view(item.id + "@" + version, "dist.integrity");
+  const built = "sha512-" + createHash("sha512").update(readFileSync(item.archive)).digest("base64");
+  if (integrity && integrity !== built)
+    throw Error(`${item.id}@${version} is already published from another build. Use a new version.`);
+  item.published = Boolean(integrity);
+}
+const latest = view(name, "dist-tags")?.latest;
+if (latest && older(version, latest)) throw Error(`${version} is older than ${latest}`);
+// Until there is a stable release, `latest` follows the newest candidate, so
+// that a plain `npm install` does not get an older one.
+const follow = !version.includes("-") || !latest || latest.includes("-");
+
+for (const { id, archive, published } of packages) {
+  if (!published) npm("publish", archive, ...options);
+  if (follow) npm("dist-tag", "add", id + "@" + version, "latest");
 }

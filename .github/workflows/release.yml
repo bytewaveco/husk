@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# One release at a time, so that an older one cannot move the tags back.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   build:
     uses: ./.github/workflows/ci.yml
@@ -36,6 +41,6 @@ jobs:
           merge-multiple: true
       - run: node tools/publish.mjs ${{ inputs.dry-run && '--dry-run' || '' }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ !inputs.dry-run && secrets.NPM_TOKEN || '' }}
           # npm only accepts provenance from public repositories.
           NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}

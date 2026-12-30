@@ -83,6 +83,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run laws -- --no-cache
+      - run: node example.ts && node bench/soak.mjs
       - run: blood check && blood test && blood lint --dead
         working-directory: broker
       - run: blood check && blood test && blood lint --dead
