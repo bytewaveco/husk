@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { canStart, permits, settle, type Phase } from "./policy.ts";
@@ -54,16 +55,36 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
 const workerPaths = new Map<string, string>();
 const platformPkg =
   "husk-" + process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "");
+let ownVersion: string | undefined;
+
+function readPackageVersion(manifestPath: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+    if (parsed && typeof parsed === "object" && "version" in parsed && typeof parsed.version === "string")
+      return parsed.version;
+  } catch {}
+  return undefined;
+}
 
 export function resolveWorker(specifier: string): string {
   const cached = workerPaths.get(specifier);
   if (cached) return cached;
   let resolved: string;
   try {
-    const subpath = specifier.startsWith("husk/") ? specifier.slice(5) : specifier;
-    resolved = fileURLToPath(import.meta.resolve(platformPkg + "/" + subpath));
-  } catch {
+    // Always prefer the package's own bundled worker so hoisted platform
+    // packages can never override a self-contained installation.
     resolved = fileURLToPath(import.meta.resolve(specifier));
+  } catch {
+    const subpath = specifier.startsWith("husk/") ? specifier.slice(5) : specifier;
+    const expected = (ownVersion ??= readPackageVersion(
+      fileURLToPath(new URL("../package.json", import.meta.url)),
+    ));
+    const nativeVersion = readPackageVersion(
+      fileURLToPath(import.meta.resolve(platformPkg + "/package.json")),
+    );
+    if (!expected || nativeVersion !== expected)
+      throw Error("Mismatched platform worker package version");
+    resolved = fileURLToPath(import.meta.resolve(platformPkg + "/" + subpath));
   }
   workerPaths.set(specifier, resolved);
   return resolved;

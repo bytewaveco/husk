@@ -54,8 +54,15 @@ const wasmFeatures = [
   "-W",
   "shared-memory=n",
 ];
+const aotTarget = mac
+  ? "aarch64-apple-darwin"
+  : arch === "aarch64"
+    ? "aarch64-unknown-linux-gnu"
+    : "x86_64-unknown-linux-gnu";
 const aot = [
   "compile",
+  "--target",
+  aotTarget,
   "-W",
   "fuel=1",
   ...wasmFeatures,
@@ -75,7 +82,11 @@ const bloodHelp = execFileSync("blood", ["build", "--help"], { encoding: "utf8" 
 const bloodSupportsOpt = bloodHelp.includes("--opt") && bloodHelp.includes("--lto");
 function buildBlood(cwd, out, opt) {
   const args = ["build", ...(bloodSupportsOpt ? ["--opt", opt, "--lto", "full"] : []), "-o", out];
-  run("blood", args, cwd);
+  const env =
+    !mac && arch === "aarch64" && !process.env.BLOOD_CPU
+      ? { ...process.env, BLOOD_CPU: "generic" }
+      : process.env;
+  run("blood", args, cwd, env);
   run("strip", ["-x", out]);
   if (mac) {
     run("codesign", ["-s", "-", "-f", out]);
@@ -206,12 +217,9 @@ const stdlibPrune = [
   "profiling",
   "pydoc_data",
   "_pyrepl",
-  "unittest",
   "ctypes",
   "asyncio",
-  "concurrent",
   "multiprocessing",
-  "xmlrpc",
   "wsgiref",
   "dbm",
   "sqlite3",
@@ -235,14 +243,12 @@ const stdlibPrune = [
   "poplib.py",
   "imaplib.py",
   "smtplib.py",
-  "socketserver.py",
   "pty.py",
   "tty.py",
   "tabnanny.py",
   "modulefinder.py",
   "pyclbr.py",
   "zipapp.py",
-  "wave.py",
   "mailbox.py",
   "netrc.py",
   "getpass.py",
@@ -281,6 +287,7 @@ if (engines.length) {
     }
     // Precompile stdlib to legacy .pyc (optimize=0 preserves assert in user code)
     // and remove .py sources so CPython never parses stdlib source at runtime.
+    // Pass -B so compileall's own imports do not emit redundant __pycache__ files.
     run(wasmtimeBin, [
       "run",
       "--allow-precompiled",
@@ -297,9 +304,31 @@ if (engines.length) {
       resolve("bin/stdlib") + "::/lib",
       ".runtime/py.cwasm",
       "-I",
+      "-B",
       "-S",
       "-c",
-      'import compileall, pathlib; compileall.compile_dir("/lib/python3.15", quiet=1, legacy=True, optimize=0); [p.unlink() for p in pathlib.Path("/lib/python3.15").rglob("*.py")]',
+      'import compileall, pathlib, sys; ok = compileall.compile_dir("/lib/python3.15", quiet=1, legacy=True, optimize=0); sys.exit(0 if ok else 1)',
+    ]);
+    run(wasmtimeBin, [
+      "run",
+      "--allow-precompiled",
+      "-W",
+      "fuel=100000000000",
+      ...wasmFeatures,
+      "-O",
+      "memory-reservation=67108864",
+      "-O",
+      "memory-guard-size=65536",
+      "-C",
+      "native-unwind-info=n",
+      "--dir",
+      resolve("bin/stdlib") + "::/lib",
+      ".runtime/py.cwasm",
+      "-I",
+      "-B",
+      "-S",
+      "-c",
+      'import pathlib, shutil; [p.unlink() for p in pathlib.Path("/lib/python3.15").rglob("*.py")]; [shutil.rmtree(p) for p in pathlib.Path("/lib/python3.15").rglob("__pycache__")]',
     ]);
   }
 

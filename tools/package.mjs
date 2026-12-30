@@ -156,7 +156,7 @@ if (!requested.length) {
   );
   copyFileSync("README.md", wrapperDir + "/README.md");
 
-  const nativeExports = {};
+  const nativeExports = { "./package.json": "./package.json" };
   copyNativeAssets(nativeDir, targets, nativeExports);
   cpSync("notices", nativeDir + "/notices", { recursive: true });
   writeFileSync(

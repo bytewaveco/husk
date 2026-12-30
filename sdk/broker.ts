@@ -114,7 +114,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
     if (op === "read" || op === "write") {
       if (!fs || typeof data !== "string" || Buffer.byteLength(data) > 4194304) throw new Denied();
       const result = await exchange({ op, name, data });
-      if (typeof result !== "string" && result !== true) throw new Denied();
+      if (op === "write" ? result !== true : typeof result !== "string") throw new Denied();
       return result;
     }
     if (op !== "host") throw new Denied();
@@ -125,7 +125,11 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
     if (op === "read" || op === "write") {
       if (!fs || typeof data !== "string" || Buffer.byteLength(data) > 4194304) throw new Denied();
       const raw = await exchangeRaw({ op, name, data });
-      if (raw !== "true" && !(raw.startsWith('"') && raw.endsWith('"'))) throw new Denied();
+      if (op === "write") {
+        if (raw !== "true") throw new Denied();
+        return raw;
+      }
+      if (typeof JSON.parse(raw) !== "string") throw new Denied();
       return raw;
     }
     if (op !== "host") throw new Denied();

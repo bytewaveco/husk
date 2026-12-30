@@ -21,6 +21,7 @@ function getPool(mod: MontyModule): Promise<MontyPool> {
       minProcesses: 0,
       maxProcesses: 8,
       maxCheckoutsPerWorker: 1,
+      checkoutTimeout: 5,
       requestTimeout: 5,
     }).catch((err: unknown) => {
       sharedPool = undefined;
@@ -48,12 +49,8 @@ const monty: Runner = async ({ code, input, signal, deadline, dispatch, limit })
     },
     osPolicy: { sleep: "zero" },
   });
-  let closed = false;
-  const closeSession = () => {
-    if (closed) return Promise.resolve();
-    closed = true;
-    return session.close().catch(() => {});
-  };
+  let closing: Promise<void> | undefined;
+  const closeSession = () => (closing ??= session.close().catch(() => {}));
   const onAbort = () => {
     void closeSession();
   };

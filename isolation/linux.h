@@ -114,14 +114,10 @@ static int grant_loader(int rules, uint64_t rights) {
 }
 
 static int restrict_worker(const char *worker, const char *image, const char *strip, const char *lib) {
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return -1;
-    long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
-    if (abi < 1) return -1;
-    // Handle all filesystem access rights supported by the running kernel ABI (1..3).
-    uint64_t handled = (1ULL << 13) - 1;
-    if (abi >= 2) handled |= (1ULL << 13);
-    if (abi >= 3) handled |= (1ULL << 14);
-    struct landlock_ruleset_attr attr = {.handled_access_fs = handled};
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+        syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) < 3) return -1;
+    // ABI 3 covers all filesystem rights through TRUNCATE (bit 14).
+    struct landlock_ruleset_attr attr = {.handled_access_fs = (1ULL << 15) - 1};
     int rules = syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
     if (rules < 0) return -1;
     uint64_t read = LANDLOCK_ACCESS_FS_READ_FILE;

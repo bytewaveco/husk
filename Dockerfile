@@ -41,7 +41,8 @@ RUN --mount=type=cache,id=husk-downloads,target=/tmp/husk-cache \
 # Use the locked dependency graph for the final runtime. Prune unused Monty
 # browser Wasm artifacts, duplicate native binary, source maps, and types.
 ARG TARGET=all
-RUN mkdir -p /app/node_modules \
+RUN case "$TARGET" in all|typescript|javascript|python|cpython) ;; *) exit 1;; esac \
+    && mkdir -p /app/node_modules \
     && if [ "$TARGET" = "all" ] || [ "$TARGET" = "python" ]; then \
          cp package*.json /app/ && cd /app \
          && npm ci --omit=dev --offline --ignore-scripts --no-audit --no-fund \

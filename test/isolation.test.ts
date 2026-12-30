@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCPython, runPython, runTypeScript } from "husk";
@@ -18,6 +18,7 @@ test("launcher enforces OS policy and its own deadline without a JS timer", (t) 
   execFileSync("clang", ["-Wall", "-Werror", "test/guard.c", "-o", join(dir, "native/check")]);
   const result = spawnSync(guard, [fixture], { env: { HUSK_MARKER: "test" }, timeout: 3000 });
   assert.equal(result.status, 0, result.stderr?.toString() || JSON.stringify(result.signal));
+  assert.equal(readFileSync(fixture, "utf8"), "private");
   const timed = spawnSync(guard, [], { env: { HUSK_WALL_MS: "150" }, timeout: 2500 });
   assert.equal(timed.signal, "SIGALRM");
   assert.equal(spawnSync(guard, [], { env: { HUSK_WALL_MS: "5001" } }).status, 5);
@@ -25,7 +26,11 @@ test("launcher enforces OS policy and its own deadline without a JS timer", (t) 
 test("CPython has the packaged standard library", async () => {
   assert.deepEqual(
     await runCPython({
-      code: "import sys,statistics\nreturn [list(sys.version_info[:3]),statistics.median(input)]",
+      code: [
+        "import sys, statistics, logging.config, http.server, unittest, wave, xmlrpc.client, concurrent.futures",
+        "assert statistics.median(input) == 5",
+        "return [list(sys.version_info[:3]), statistics.median(input)]",
+      ].join("\n"),
       input: [3, 5, 7],
     }),
     { ok: true, value: [[3, 15, 3], 5] },

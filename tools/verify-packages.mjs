@@ -181,6 +181,21 @@ for (const [fn, code] of [
       ],
       { cwd: dir, timeout: 10000 },
     );
+    // Verify version mismatch between wrapper and platform package fails closed.
+    const nativePkgJson = join(dir, "node_modules", nativePkgName, "package.json");
+    writeFileSync(
+      nativePkgJson,
+      JSON.stringify({ name: nativePkgName, version: "0.0.0-mismatch", exports: { "./package.json": "./package.json" } }),
+    );
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runJavaScript } from "husk"; const r = await runJavaScript({ code: "return 1" }); if (r.error !== "runtime") throw Error(JSON.stringify(r));`,
+      ],
+      { cwd: dir, timeout: 5000 },
+    );
     renameSync(wrapperArchive, resolve("dist", "husk-sdk.tgz"));
     renameSync(nativeArchive, resolve("dist", nativePkgName + ".tgz"));
     console.log(
