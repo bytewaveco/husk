@@ -32,10 +32,13 @@ for (const [dir, targets] of Object.entries(builds)) {
   }
 }
 
-const standard = {
-  MIT: readFileSync("LICENSE", "utf8").split("\n").slice(4).join("\n"),
-  Apache: readFileSync("notices/Wasmtime-LICENSE", "utf8"),
-};
+// Some crates are published without the license file in their repository. These
+// are copies of it, used only for crates that declare the same license.
+const upstream = [
+  ["Apache-2.0 WITH LLVM-exception", /The (Wasmtime|Cranelift|Pulley) Project/, "notices/Wasmtime-LICENSE"],
+  ["Apache-2.0", /kdy1997/, "tools/licenses/swc"],
+  ["MIT", /github\.com\/Nugine\/simd/, "tools/licenses/nugine-simd"],
+];
 const groups = new Map();
 const list = [];
 for (const [id, pkg] of [...crates].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -48,10 +51,10 @@ for (const [id, pkg] of [...crates].sort(([a], [b]) => (a < b ? -1 : 1))) {
   if (/\bMIT\b/.test(pkg.license) && !/\bAND\b/.test(pkg.license) && mit.length) files = mit;
   let texts = files.map((f) => readFileSync(join(dir, f), "utf8"));
   if (!texts.length) {
-    const kind = /\bMIT\b/.test(pkg.license) ? "MIT" : /Apache-2\.0/.test(pkg.license) ? "Apache" : null;
-    if (!kind) throw Error(id + " ships no license text for " + pkg.license);
-    const authors = pkg.authors.map((a) => a.replace(/ *<.*>/, "")).join(", ") || `the ${pkg.name} authors`;
-    texts = [kind === "MIT" ? `MIT License\n\nCopyright (c) ${authors}\n\n${standard.MIT}` : standard.Apache];
+    const source = pkg.authors.join() + " " + pkg.repository;
+    const known = upstream.find(([license, from]) => license === pkg.license && from.test(source));
+    if (!known) throw Error(`${id} ships no license file. Add its repository's to tools/licenses.`);
+    texts = [readFileSync(known[2], "utf8")];
   }
   for (const text of texts) {
     const key = text.replace(/\s+/g, " ").trim();
