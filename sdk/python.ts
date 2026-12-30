@@ -80,23 +80,37 @@ function createMontyRunner(runtimeLimits: Readonly<RuntimeLimits>): {
   close: () => Promise<void>;
 } {
   let poolPromise: Promise<MontyPool> | undefined;
+  let closed = false;
   const poolTimeoutSecs = Math.ceil(maxLimits.timeoutMs / 1000);
 
   function getPool(mod: MontyModule): Promise<MontyPool> {
+    if (closed) {
+      return Promise.reject(new Error("Runtime is closed."));
+    }
     if (!poolPromise) {
       // maxCheckoutsPerWorker: 1 guarantees a fresh disposable subprocess per
       // request while avoiding repeated NativePool/runtime creation overhead.
-      poolPromise = mod.Monty.create({
+      const created = mod.Monty.create({
         binaryPath: resolveWorker("@bytewaveco/husk/worker-monty"),
         minProcesses: 0,
         maxProcesses: runtimeLimits.maxConcurrency,
         maxCheckoutsPerWorker: 1,
         checkoutTimeout: poolTimeoutSecs,
         requestTimeout: poolTimeoutSecs,
-      }).catch((err: unknown) => {
-        poolPromise = undefined;
-        throw err;
-      });
+      }).then(
+        async (pool) => {
+          if (closed) {
+            await pool.close().catch(() => {});
+            throw new Error("Runtime is closed.");
+          }
+          return pool;
+        },
+        (err: unknown) => {
+          if (poolPromise === created) poolPromise = undefined;
+          throw err;
+        },
+      );
+      poolPromise = created;
     }
     return poolPromise;
   }
@@ -335,6 +349,7 @@ function createMontyRunner(runtimeLimits: Readonly<RuntimeLimits>): {
   return {
     runner,
     async close() {
+      closed = true;
       const current = poolPromise;
       poolPromise = undefined;
       if (!current) return;

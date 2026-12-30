@@ -361,8 +361,11 @@ async function serve(
     ),
   );
   const maxFrameBytes = Math.min(
-    268_435_456,
-    Math.max(maxStructuredBytes, files ? limits.maxFileBytes * 6 + 65_536 : 400_000),
+    419_430_400,
+    Math.max(
+      maxStructuredBytes,
+      files ? limits.maxFileBytes * 6 + limits.maxPathBytes * 2 + 65_536 : 400_000,
+    ),
   );
   // A compact JSON array `[1,1,...]` has at most 1 comma per 2 bytes.
   const maxTokens = Math.max(32_770, Math.ceil(maxStructuredBytes / 2) + 64);

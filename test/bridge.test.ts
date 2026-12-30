@@ -487,15 +487,69 @@ test("Monty enforces wall-clock timeout promptly after host calls resume compute
     },
     result: asText,
   });
+  let resumed = false;
+  const markResumed = capability({
+    parse: (v: Json) => v,
+    run: () => {
+      resumed = true;
+      return "ok";
+    },
+    result: asText,
+  });
   const started = performance.now();
   const result = await runPython({
-    host: { slow },
-    limits: { timeoutMs: 300, maxFuel: 8_000_000_000 },
-    code: 'host("slow", None)\nwhile True: pass',
+    host: { slow, markResumed },
+    limits: { timeoutMs: 350, maxFuel: 8_000_000_000 },
+    code: 'host("slow", None)\nhost("markResumed", None)\nwhile True: pass',
   });
   const elapsed = performance.now() - started;
+  assert.equal(resumed, true, "Expected guest code to resume after host call before timing out");
   assertError(result, "timeout", /timeout/i);
-  assert.ok(elapsed < 450, `Expected Monty wall-clock timeout near 300ms, took ${Math.round(elapsed)}ms`);
+  assert.ok(elapsed < 480, `Expected Monty wall-clock timeout near 350ms, took ${Math.round(elapsed)}ms`);
+});
+
+test("broker response bound accounts for escaped exported paths and large NUL files", async () => {
+  const files: { path: string; text: string }[] = [];
+  const outputs: string[] = [];
+  const nulPayload = "\0".repeat(5 * 1024 * 1024);
+  for (let i = 0; i < 1024; i++) {
+    const suffix = String(i).padStart(4, "0");
+    const pad = "a".repeat(1024 - "/output/".length - suffix.length);
+    const filePath = `/output/${pad}${suffix}`;
+    files.push({ path: filePath, text: i === 0 ? nulPayload : "" });
+    outputs.push(filePath);
+  }
+  const result = await runJavaScript({
+    code: "return 1",
+    limits: {
+      timeoutMs: 15_000,
+      maxFileBytes: 5_242_880,
+      maxFiles: 1024,
+      maxPathBytes: 1024,
+    },
+    filesystem: {
+      files,
+      outputs,
+    },
+  });
+  assert.equal(result.ok, true, result.ok ? undefined : result.message);
+  if (result.ok) {
+    const firstPath = outputs[0];
+    assert.ok(firstPath);
+    assert.equal(result.value, 1);
+    assert.equal(Object.keys(result.files ?? {}).length, 1024);
+    assert.equal(result.files?.[firstPath]?.length, nulPayload.length);
+  }
+});
+
+test("closing a Python runtime during its first run does not leak a Monty pool", async () => {
+  const rt = createPythonRuntime();
+  const firstRun = rt.run({ code: "return 1" });
+  await rt.close();
+  const first = await firstRun;
+  assert.equal(typeof first.ok, "boolean");
+  const after = await rt.run({ code: "return 2" });
+  assertError(after, "runtime", /closed/i);
 });
 
 test("CPython unterminated stderr does not interfere with subsequent host RPC frames", async () => {

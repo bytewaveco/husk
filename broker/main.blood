@@ -117,7 +117,7 @@ priv fn handle(mut s: State, cmd: Command) -> str {
 priv fn receive() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
     let line = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.with_capacity(16384)
-    while line.len() <= 268435456 {
+    while line.len() <= 419430400 {
         chunk.clear()
         let n = std.sys.Stdio.read_in(mut chunk)?
         if n == 0 { return "" }

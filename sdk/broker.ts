@@ -278,8 +278,12 @@ export function startBroker(
   child.stdout.on("error", kill);
   signal.addEventListener("abort", kill, { once: true });
   const lines = child.stdout.iterator();
-  // Account for worst-case 6x JSON escaping of control characters in UTF-8 files.
-  const maxBrokerLineBytes = Math.min(268_435_456, Math.max(26_214_400, maxBytes * 6 + 65_536));
+  // Account for worst-case 6x JSON escaping of control characters plus
+  // escaped paths and per-entry JSON overhead in exported file snapshots.
+  const maxBrokerLineBytes = Math.min(
+    419_430_400,
+    Math.max(26_214_400, maxBytes * 6 + maxFiles * (maxPathBytes * 2 + 64) + 65_536),
+  );
 
   function check() {
     signal.throwIfAborted();
