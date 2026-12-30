@@ -402,7 +402,6 @@ dependencies = [
 name = "husk-strip"
 version = "0.1.0"
 dependencies = [
- "serde",
  "swc_common",
  "swc_fast_ts_strip",
 ]

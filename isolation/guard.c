@@ -27,20 +27,26 @@ static void limit(int kind, rlim_t value) {
 }
 
 #ifdef __APPLE__
-static int restrict_worker(const char *worker, const char *lib) {
-    // Both interpolated strings are canonical paths from the installation.
-    if (strpbrk(worker, "\"\\\n\r") || (lib && strpbrk(lib, "\"\\\n\r"))) return -1;
-    char profile[PATH_MAX * 4 + 1024];
+static int restrict_worker(const char *worker, const char *image, const char *strip, const char *lib) {
+    // All interpolated strings are canonical paths from the installation.
+    if (strpbrk(worker, "\"\\\n\r") ||
+        (image && strpbrk(image, "\"\\\n\r")) ||
+        (strip && strpbrk(strip, "\"\\\n\r")) ||
+        (lib && strpbrk(lib, "\"\\\n\r"))) return -1;
+    char profile[PATH_MAX * 6 + 1024];
     int size = snprintf(profile, sizeof profile,
         "(version 1)(deny default)(import \"dyld-support.sb\")"
         "(allow process-exec (literal \"%s\"))"
-        "(allow file-read* file-map-executable (literal \"%s\")"
+        "(allow file-read* file-map-executable (literal \"%s\") (literal \"%s\") (literal \"%s\")"
         " (subpath \"/usr/lib\") (subpath \"/System/Library\"))"
         "(allow file-read* (subpath \"%s\"))"
         "(allow file-read* file-write-data (literal \"/dev/null\"))"
         "(allow file-read-metadata)(allow sysctl-read)"
         "(allow mach-lookup (global-name \"com.apple.system.logger\"))",
-        worker, worker, lib ? lib : "/dev/null");
+        worker, worker,
+        image ? image : "/dev/null",
+        strip ? strip : "/dev/null",
+        lib ? lib : "/dev/null");
     if (size < 0 || (size_t)size >= sizeof profile) return -1;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -52,6 +58,7 @@ static int restrict_worker(const char *worker, const char *lib) {
 int main(int argc, char **argv) {
     if (argc < 1) stop();
     char raw[PATH_MAX], path[PATH_MAX], worker[PATH_MAX], lib[PATH_MAX];
+    char image[PATH_MAX], strip_img[PATH_MAX];
 #ifdef __APPLE__
     uint32_t size = sizeof raw;
     if (_NSGetExecutablePath(raw, &size)) stop();
@@ -67,9 +74,18 @@ int main(int argc, char **argv) {
     if (!name) stop();
     *name++ = 0;
     int python = !strcmp(name, "husk-py");
+    int ts = !strcmp(name, "husk-ts");
+    int js = !strcmp(name, "husk-js");
+    int wasm = python || ts || js;
     int monty = !strcmp(name, "husk-monty");
-    if (snprintf(worker, sizeof worker, "%s/native/%s", path, name) >= PATH_MAX ||
+    if (snprintf(worker, sizeof worker, "%s/native/%s", path, wasm ? "husk-wasm" : name) >= PATH_MAX ||
         snprintf(lib, sizeof lib, "%s/stdlib", path) >= PATH_MAX) stop();
+    if (wasm) {
+        if (snprintf(image, sizeof image, "%s/native/%s.cwasm", path, python ? "py" : "js") >= PATH_MAX)
+            stop();
+        if (ts && snprintf(strip_img, sizeof strip_img, "%s/native/strip.cwasm", path) >= PATH_MAX)
+            stop();
+    }
 
     if (chdir("/") || signal(SIGALRM, SIG_DFL) == SIG_ERR) stop();
     sigset_t unblock;
@@ -93,10 +109,26 @@ int main(int argc, char **argv) {
 #ifndef __APPLE__
     limit(RLIMIT_AS, 512UL * 1024 * 1024);
 #endif
-    if (restrict_worker(worker, python ? lib : NULL)) stop();
-    char library[PATH_MAX + 32];
-    snprintf(library, sizeof library, "HUSK_STDLIB=%s", lib);
-    char *env[] = {"TOKIO_WORKER_THREADS=1", "MALLOC_ARENA_MAX=2", python ? library : NULL, NULL};
+    if (restrict_worker(worker, wasm ? image : NULL, ts ? strip_img : NULL, python ? lib : NULL)) stop();
+    char library[PATH_MAX + 32], img_env[PATH_MAX + 32], strip_env[PATH_MAX + 32];
+    char *env[8];
+    int envc = 0;
+    env[envc++] = "TOKIO_WORKER_THREADS=1";
+    env[envc++] = "MALLOC_ARENA_MAX=2";
+    if (wasm) {
+        env[envc++] = python ? "HUSK_MODE=py" : (ts ? "HUSK_MODE=ts" : "HUSK_MODE=js");
+        snprintf(img_env, sizeof img_env, "HUSK_IMAGE=%s", image);
+        env[envc++] = img_env;
+    }
+    if (ts) {
+        snprintf(strip_env, sizeof strip_env, "HUSK_STRIP=%s", strip_img);
+        env[envc++] = strip_env;
+    }
+    if (python) {
+        snprintf(library, sizeof library, "HUSK_STDLIB=%s", lib);
+        env[envc++] = library;
+    }
+    env[envc] = NULL;
     argv[0] = worker;
     execve(worker, argv, env);
     stop();

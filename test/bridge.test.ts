@@ -165,6 +165,14 @@ test("host result validation and deadlines fail closed", async () => {
     host: { never: () => new Promise(() => {}) },
   };
   assert.deepEqual(await runJavaScript(pending), { ok: false, error: "timeout" });
+  const badFs = filesystem({
+    files: { "/input/a": "1" },
+    outputs: ["/output/a", "/output/a/../b"],
+  });
+  assert.deepEqual(await runJavaScript({ filesystem: badFs, code: "return 1" }), {
+    ok: false,
+    error: "denied",
+  });
 });
 test("Pudding replays writes and snapshots across independent requests", async (t) => {
   type State = "empty" | "saved";

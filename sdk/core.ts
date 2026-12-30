@@ -5,7 +5,7 @@ import { canStart, permits, settle, type Phase } from "./policy.ts";
 import { isJson, encodeInput } from "./json.ts";
 import type { Capability } from "./host.ts";
 import type { Filesystem, Files } from "./vfs.ts";
-import { Denied, startBroker, type Dispatch } from "./broker.ts";
+import { Denied, startBroker, type Dispatch, type DispatchRaw } from "./broker.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export interface Request {
@@ -39,6 +39,7 @@ export interface Context {
   deadline: number;
   files: boolean;
   dispatch: Dispatch | undefined;
+  dispatchRaw: DispatchRaw | undefined;
 }
 export type Runner = (context: Context) => Promise<Stage>;
 const statuses: Record<number, Failure> = {
@@ -49,6 +50,24 @@ const statuses: Record<number, Failure> = {
   5: "runtime",
   6: "syntax",
 };
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+const workerPaths = new Map<string, string>();
+const platformPkg =
+  "husk-" + process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "");
+
+export function resolveWorker(specifier: string): string {
+  const cached = workerPaths.get(specifier);
+  if (cached) return cached;
+  let resolved: string;
+  try {
+    const subpath = specifier.startsWith("husk/") ? specifier.slice(5) : specifier;
+    resolved = fileURLToPath(import.meta.resolve(platformPkg + "/" + subpath));
+  } catch {
+    resolved = fileURLToPath(import.meta.resolve(specifier));
+  }
+  workerPaths.set(specifier, resolved);
+  return resolved;
+}
 
 // Large frames must be flat text transfers. Bound the amount of structure
 // before JSON.parse allocates objects in the trusted Node process.
@@ -72,7 +91,7 @@ function checkFrame(buffer: Buffer) {
   }
 }
 
-async function serve(pipe: Duplex, dispatch: Dispatch, files: boolean) {
+async function serve(pipe: Duplex, dispatchRaw: DispatchRaw, files: boolean) {
   let chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of pipe) {
@@ -81,29 +100,33 @@ async function serve(pipe: Duplex, dispatch: Dispatch, files: boolean) {
     chunks.push(part);
     const end = part.indexOf(10);
     if (end === -1) continue;
-    const buffer = Buffer.concat(chunks, size);
+    const buffer = chunks.length === 1 ? part : Buffer.concat(chunks, size);
     if (end !== part.length - 1 || buffer[0] !== 64) throw new Denied();
     checkFrame(buffer);
-    const frame: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(1, -1)),
-    );
+    const frame: unknown = JSON.parse(utf8.decode(buffer.subarray(1, -1)));
     chunks = [];
     size = 0;
     if (!Array.isArray(frame) || frame.length !== 3) throw new Denied();
-    const response = await dispatch(frame[0], frame[1], frame[2]);
-    if (!pipe.destroyed) pipe.write(JSON.stringify(response) + "\n");
+    const response = await dispatchRaw(frame[0], frame[1], frame[2]);
+    if (!pipe.destroyed) pipe.write(response + "\n");
   }
   if (size) throw new Denied();
 }
 
 export function wasm(worker: string, language: string): Runner {
-  return ({ code, input, limit, signal, dispatch, files, deadline }) =>
+  return ({ code, input, limit, signal, dispatchRaw, files, deadline }) =>
     new Promise((resolve) => {
       signal.throwIfAborted();
-      const child = spawn(fileURLToPath(import.meta.resolve(worker)), [], {
+      let binary: string;
+      try {
+        binary = resolveWorker(worker);
+      } catch {
+        return resolve({ ok: false, error: "runtime" });
+      }
+      const child = spawn(binary, [], {
         env: { HUSK_WALL_MS: String(Math.max(1, Math.ceil(deadline - performance.now()))) },
         cwd: "/",
-        stdio: ["pipe", "pipe", "ignore", dispatch ? "pipe" : "ignore"],
+        stdio: ["pipe", "pipe", "ignore", dispatchRaw ? "pipe" : "ignore"],
       });
       if (!child.stdin || !child.stdout) {
         child.kill();
@@ -128,10 +151,10 @@ export function wasm(worker: string, language: string): Runner {
       child.stdout.on("error", fail);
       let serving: Promise<void> | undefined;
       const pipe = child.stdio[3];
-      if (dispatch) {
+      if (dispatchRaw) {
         if (!(pipe instanceof Duplex)) fail();
         else
-          serving = serve(pipe, dispatch, files).catch(() => {
+          serving = serve(pipe, dispatchRaw, files).catch(() => {
             failed = "denied";
             kill();
           });
@@ -158,14 +181,16 @@ export function wasm(worker: string, language: string): Runner {
         try {
           resolve({
             ok: true,
-            data: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+            data: utf8.decode(
+              chunks.length === 1 && chunks[0] ? chunks[0] : Buffer.concat(chunks, size),
+            ),
           });
         } catch {
           resolve({ ok: false, error: "guest" });
         }
       });
       child.stdin.end(
-        JSON.stringify({ language, files, rpc: !!dispatch, source: code, input, output: limit }),
+        JSON.stringify({ language, files, rpc: !!dispatchRaw, source: code, input, output: limit }),
       );
     });
 }
@@ -196,12 +221,32 @@ export async function execute(request: Request, runner: Runner): Promise<Result>
   const timer = setTimeout(() => controller.abort("timeout"), timeoutMs);
   const files = !!request.filesystem;
   let broker: ReturnType<typeof startBroker> | undefined;
+  let brokerError: unknown;
   async function perform(): Promise<Result> {
     const payload = encodeInput(input);
     if (payload === undefined) return invalid;
+    let brokerReady: Promise<void> | undefined;
+    let dispatch: Dispatch | undefined;
+    let dispatchRaw: DispatchRaw | undefined;
     if (request.host || request.filesystem) {
       broker = startBroker(request, controller.signal, deadline);
-      await broker.initialize();
+      const activeBroker = broker;
+      // Overlap broker process initialization with worker startup.
+      brokerReady = activeBroker.initialize().catch((err: unknown) => {
+        brokerError = err;
+        if (!controller.signal.aborted) controller.abort("broker");
+        throw err;
+      });
+      // Prevent unhandled rejection if worker exits before first RPC.
+      brokerReady.catch(() => {});
+      dispatch = async (op, name, data) => {
+        await brokerReady;
+        return activeBroker.dispatch(op, name, data);
+      };
+      dispatchRaw = async (op, name, data) => {
+        await brokerReady;
+        return activeBroker.dispatchRaw(op, name, data);
+      };
     }
     controller.signal.throwIfAborted();
     const result = await runner({
@@ -211,8 +256,10 @@ export async function execute(request: Request, runner: Runner): Promise<Result>
       limit,
       deadline,
       files,
-      dispatch: broker?.dispatch,
+      dispatch,
+      dispatchRaw,
     });
+    if (brokerReady) await brokerReady;
     if (!result.ok) return result;
     if (Buffer.byteLength(result.data) > limit) return { ok: false, error: "overflow" };
     let value: unknown;
@@ -231,8 +278,10 @@ export async function execute(request: Request, runner: Runner): Promise<Result>
       error: err instanceof Denied ? "denied" : "runtime",
     }));
     if (controller.signal.reason === "cancelled") return { ok: false, error: "cancelled" };
-    if (controller.signal.aborted || performance.now() >= deadline)
+    if (controller.signal.reason === "timeout" || performance.now() >= deadline)
       return { ok: false, error: "timeout" };
+    if (brokerError !== undefined)
+      return { ok: false, error: brokerError instanceof Denied ? "denied" : "runtime" };
     return result;
   } finally {
     clearTimeout(timer);

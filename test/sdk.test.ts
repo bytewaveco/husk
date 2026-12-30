@@ -87,6 +87,7 @@ test("watchdog and abort events stop requests", async () => {
   const running = runPython({ code: "while True: pass", signal: controller.signal });
   controller.abort();
   assert.deepEqual(await running, { ok: false, error: "cancelled" });
+  assert.deepEqual(await runPython({ code: "return 42" }), { ok: true, value: 42 });
   assert.deepEqual(await runJavaScript({ ...js, signal: controller.signal }), {
     ok: false,
     error: "cancelled",

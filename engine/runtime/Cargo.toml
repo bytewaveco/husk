@@ -1,0 +1,19 @@
+[package]
+name = "husk-wasmtime"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[lib]
+name = "wasmtime"
+crate-type = ["staticlib"]
+
+[dependencies]
+wasmtime-c-api = { package = "wasmtime-c-api-impl", version = "=52.0.1", default-features = false, features = ["wasi", "disable-logging"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

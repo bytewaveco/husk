@@ -1,4 +1,5 @@
-// Only our build embeds native code. No deserialization from requests or paths.
+// Only trusted precompiled images chosen by the launcher are mapped.
+// No deserialization from requests, user paths, or inherited environment.
 #include <wasmtime.h>
 #include <wasi.h>
 #include <string.h>
@@ -6,34 +7,27 @@
 #include <errno.h>
 #include <stdlib.h>
 
-#ifdef __APPLE__
-#define SECTION ".section __TEXT,__const\n"
-#else
-#define SECTION ".section .rodata\n.global _image_start, _image_end\n"
-#define image_start _image_start
-#define image_end _image_end
-#define strip_start _strip_start
-#define strip_end _strip_end
-#endif
-#if HUSK_PYTHON
-#define IMAGE ".runtime/py.cwasm"
-static const char *argv[] = {"python", "-I", "-B", "-S", "-"};
-#else
-#define IMAGE ".runtime/js.cwasm"
-static const char *argv[] = {"qjs", "-m", "-"};
-#endif
-__asm__(SECTION
-        ".p2align 14\n_image_start:\n.incbin \"" IMAGE "\"\n_image_end:\n");
-extern const unsigned char image_start[], image_end[];
+static wasm_engine_t *shared_engine = NULL;
 
-#if HUSK_TYPESCRIPT
-__asm__(SECTION
-#ifndef __APPLE__
-        ".global _strip_start, _strip_end\n"
-#endif
-        ".p2align 14\n_strip_start:\n.incbin \".runtime/strip.cwasm\"\n_strip_end:\n");
-extern const unsigned char strip_start[], strip_end[];
-#endif
+static void release_engine(void) {
+    if (shared_engine) {
+        wasm_engine_delete(shared_engine);
+        shared_engine = NULL;
+    }
+}
+
+static wasm_engine_t *get_engine(void) {
+    if (shared_engine) return shared_engine;
+    wasm_config_t *cfg = wasm_config_new();
+    if (!cfg) return NULL;
+    wasmtime_config_consume_fuel_set(cfg, true);
+    wasmtime_config_memory_reservation_set(cfg, 67108864);
+    wasmtime_config_memory_guard_size_set(cfg, 65536);
+    wasmtime_config_native_unwind_info_set(cfg, false);
+    shared_engine = wasm_engine_new_with_config(cfg);
+    if (shared_engine) atexit(release_engine);
+    return shared_engine;
+}
 
 // fd 3 is the SDK's private request/reply pipe. No host terminal is inherited.
 static ptrdiff_t rpc_write(void *unused, const unsigned char *data, size_t len) {
@@ -69,21 +63,29 @@ static ptrdiff_t collect(void *opaque, const unsigned char *data, size_t len) {
 int64_t husk_execute(uint8_t mode, uint8_t rpc, uint64_t fuel, uint64_t memory,
                      const uint8_t *source, size_t length,
                      uint8_t *bytes, size_t capacity) {
-    const unsigned char *start = image_start, *end = image_end;
-    char *script = NULL;
-#if HUSK_TYPESCRIPT
+    const char *husk_mode = getenv("HUSK_MODE");
+    if (!husk_mode) return -5;
+    bool is_python = !strcmp(husk_mode, "py");
+    bool is_ts = !strcmp(husk_mode, "ts");
+    bool is_js = !strcmp(husk_mode, "js");
+    const char *image_path = NULL;
     if (mode == 2) {
-        start = strip_start;
-        end = strip_end;
-    } else
-#endif
-    if (mode != HUSK_PYTHON) return -1;
+        if (!is_ts) return -1;
+        image_path = getenv("HUSK_STRIP");
+    } else if (mode == 1) {
+        if (!is_python) return -1;
+        image_path = getenv("HUSK_IMAGE");
+    } else if (mode == 0) {
+        if (!is_js && !is_ts) return -1;
+        image_path = getenv("HUSK_IMAGE");
+    } else {
+        return -1;
+    }
+    if (!image_path) return -5;
+
     int64_t result = -5;
-    wasm_config_t *cfg = wasm_config_new();
-    wasmtime_config_consume_fuel_set(cfg, true);
-    wasmtime_config_memory_reservation_set(cfg, 67108864);
-    wasmtime_config_memory_guard_size_set(cfg, 65536);
-    wasm_engine_t *engine = wasm_engine_new_with_config(cfg);
+    char *script = NULL;
+    wasm_engine_t *engine = get_engine();
     if (!engine) return result;
     wasmtime_linker_t *linker = wasmtime_linker_new(engine);
     wasmtime_store_t *store = wasmtime_store_new(engine, NULL, NULL);
@@ -94,18 +96,17 @@ int64_t husk_execute(uint8_t mode, uint8_t rpc, uint64_t fuel, uint64_t memory,
     struct output out = { bytes, capacity, 0, false };
     wasmtime_store_limiter(store, memory, 65536, 1, 1, 1);
     if ((error = wasmtime_context_set_fuel(ctx, fuel))) goto done;
-    if ((error = wasmtime_module_deserialize(engine, start,
-            (uintptr_t)end - (uintptr_t)start, &module))) goto done;
+    if ((error = wasmtime_module_deserialize_file(engine, image_path, &module))) goto done;
 
     // Only CPython gets the read-only packaged standard library.
     wasi_config_t *wasi = wasi_config_new();
-#if HUSK_PYTHON
-    const char *lib = getenv("HUSK_STDLIB");
-    if (!lib || !wasi_config_preopen_dir(wasi, lib, "/lib", false)) {
-        wasi_config_delete(wasi);
-        goto done;
+    if (is_python) {
+        const char *lib = getenv("HUSK_STDLIB");
+        if (!lib || !wasi_config_preopen_dir(wasi, lib, "/lib", false)) {
+            wasi_config_delete(wasi);
+            goto done;
+        }
     }
-#endif
     bool configured;
     if (rpc) {
         // -e/-c takes the wrapper, leaving the guest input stream for replies.
@@ -114,16 +115,26 @@ int64_t husk_execute(uint8_t mode, uint8_t rpc, uint64_t fuel, uint64_t memory,
             wasi_config_delete(wasi);
             goto done;
         }
-#if HUSK_PYTHON
-        const char *args[] = {"python","-I","-B","-S","-c",script};
-#else
-        const char *args[] = {"qjs","--std","-e",script};
-#endif
-        configured = wasi_config_set_argv(wasi, sizeof(args)/sizeof(args[0]), args);
+        if (is_python) {
+            const char *args[] = {"python", "-I", "-B", "-S", "-c", script};
+            configured = wasi_config_set_argv(wasi, sizeof(args) / sizeof(args[0]), args);
+        } else {
+            const char *args[] = {"qjs", "--std", "-e", script};
+            configured = wasi_config_set_argv(wasi, sizeof(args) / sizeof(args[0]), args);
+        }
         wasi_config_inherit_stdin(wasi);
         wasi_config_set_stderr_custom(wasi, rpc_write, NULL, NULL);
     } else {
-        configured = wasi_config_set_argv(wasi, sizeof(argv)/sizeof(argv[0]), argv);
+        if (is_python) {
+            const char *args[] = {"python", "-I", "-B", "-S", "-"};
+            configured = wasi_config_set_argv(wasi, sizeof(args) / sizeof(args[0]), args);
+        } else if (mode == 2) {
+            const char *args[] = {"strip"};
+            configured = wasi_config_set_argv(wasi, sizeof(args) / sizeof(args[0]), args);
+        } else {
+            const char *args[] = {"qjs", "-m", "-"};
+            configured = wasi_config_set_argv(wasi, sizeof(args) / sizeof(args[0]), args);
+        }
         wasm_byte_vec_t input;
         wasm_byte_vec_new(&input, length, (const char *)source);
         wasi_config_set_stdin_bytes(wasi, &input);
@@ -152,6 +163,5 @@ done:
     if (module) wasmtime_module_delete(module);
     wasmtime_store_delete(store);
     wasmtime_linker_delete(linker);
-    wasm_engine_delete(engine);
     return result;
 }

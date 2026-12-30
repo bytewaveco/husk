@@ -1,6 +1,7 @@
 import { execute, wasm, type Request, type Result } from "./core.ts";
 export type { Request, Result, Failure, Json } from "./core.ts";
+const runner = wasm("husk/worker-py", "python");
 export function run(request: Request): Promise<Result> {
-  return execute(request, wasm("husk/worker-py", "python"));
+  return execute(request, runner);
 }
 export { run as runCPython };

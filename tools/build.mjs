@@ -12,8 +12,8 @@ import {
   mkdtempSync,
 } from "node:fs";
 import { resolve } from "node:path";
-
 import { createRequire } from "node:module";
+
 const mac = process.platform === "darwin";
 const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
 if (
@@ -23,17 +23,66 @@ if (
   )
 )
   throw Error("Unsupported platform");
+
 const flags = [...(mac ? ["-mmacosx-version-min=15.0"] : []), "-O2", "-Wall", "-Wextra", "-Werror"];
+const guardFlags = [
+  ...(mac ? ["-mmacosx-version-min=15.0"] : []),
+  "-Os",
+  "-Wall",
+  "-Wextra",
+  "-Werror",
+];
+const wasmFeatures = [
+  "-W",
+  "gc-support=n",
+  "-W",
+  "gc=n",
+  "-W",
+  "function-references=n",
+  "-W",
+  "exceptions=n",
+  "-W",
+  "legacy-exceptions=n",
+  "-W",
+  "component-model=n",
+  "-W",
+  "component-model-async=n",
+  "-W",
+  "concurrency-support=n",
+  "-W",
+  "threads=n",
+  "-W",
+  "shared-memory=n",
+];
 const aot = [
   "compile",
   "-W",
   "fuel=1",
+  ...wasmFeatures,
   "-O",
   "memory-reservation=67108864",
   "-O",
   "memory-guard-size=65536",
+  "-D",
+  "address-map=n",
+  "-C",
+  "native-unwind-info=n",
 ];
-const run = (cmd, args, cwd = ".") => execFileSync(cmd, args, { cwd, stdio: "inherit" });
+const run = (cmd, args, cwd = ".", env = process.env) =>
+  execFileSync(cmd, args, { cwd, env, stdio: "inherit" });
+
+const bloodHelp = execFileSync("blood", ["build", "--help"], { encoding: "utf8" });
+const bloodSupportsOpt = bloodHelp.includes("--opt") && bloodHelp.includes("--lto");
+function buildBlood(cwd, out, opt) {
+  const args = ["build", ...(bloodSupportsOpt ? ["--opt", opt, "--lto", "full"] : []), "-o", out];
+  run("blood", args, cwd);
+  run("strip", ["-x", out]);
+  if (mac) {
+    run("codesign", ["-s", "-", "-f", out]);
+    run("codesign", ["--verify", out]);
+  }
+}
+
 for (const dir of [".runtime", "bin/native", "engine/vendor"]) mkdirSync(dir, { recursive: true });
 const selected = process.argv.slice(2);
 const languages = selected.length
@@ -44,14 +93,22 @@ if (!languages.every((l) => ["javascript", "typescript", "python", "cpython"].in
 const engines = languages.flatMap((l) =>
   l === "python" ? [] : [l === "cpython" ? "py" : l === "typescript" ? "ts" : "js"],
 );
-run("clang", [...flags, "isolation/guard.c", "-o", ".runtime/guard"]);
+
+run("clang", [...guardFlags, "isolation/guard.c", "-o", ".runtime/guard"]);
+run("strip", ["-x", ".runtime/guard"]);
+if (mac) {
+  run("codesign", ["-s", "-", "-f", ".runtime/guard"]);
+  run("codesign", ["--verify", ".runtime/guard"]);
+}
 function wrap(name) {
   const path = "bin/husk-" + name;
   rmSync(path, { force: true });
   copyFileSync(".runtime/guard", path);
 }
-run("blood", ["build", "-o", resolve("bin/native/husk-broker")], "broker");
+
+buildBlood("broker", resolve("bin/native/husk-broker"), "z");
 wrap("broker");
+
 if (languages.includes("python")) {
   const req = createRequire(import.meta.resolve("@pydantic/monty"));
   const cli = req.resolve(
@@ -61,10 +118,16 @@ if (languages.includes("python")) {
   copyFileSync(resolve(cli, "../LICENSE"), "bin/monty-LICENSE");
   wrap("monty");
 }
-if (engines.includes("ts")) {
-  if (!process.env.HUSK_STRIP_WASM)
-    run("cargo", ["build", "--locked", "--release", "--target", "wasm32-wasip1"], "strip");
+
+if (engines.includes("ts") && !process.env.HUSK_STRIP_WASM) {
+  run("cargo", ["build", "--locked", "--release", "--target", "wasm32-wasip1"], "strip");
 }
+
+if (engines.length && !process.env.HUSK_WASMTIME_LIB) {
+  const cargoEnv = mac ? { ...process.env, MACOSX_DEPLOYMENT_TARGET: "15.0" } : process.env;
+  run("cargo", ["build", "--locked", "--release"], "engine/runtime", cargoEnv);
+}
+
 const wt = "wasmtime-v52.0.1-" + arch + "-" + (mac ? "macos" : "linux");
 const digests = mac
   ? [
@@ -100,7 +163,10 @@ for (const [url, digest, engine] of [
     (engine && !engines.includes(engine) && !(engine === "js" && engines.includes("ts")))
   )
     continue;
-  const file = ".runtime/" + url.split("/").pop();
+  const name = url.split("/").pop();
+  const file = ".runtime/" + name;
+  const cached = process.env.HUSK_CACHE_DIR ? resolve(process.env.HUSK_CACHE_DIR, name) : null;
+  if (!existsSync(file) && cached && existsSync(cached)) copyFileSync(cached, file);
   if (!existsSync(file)) {
     const tmp = file + "." + process.pid;
     try {
@@ -108,6 +174,10 @@ for (const [url, digest, engine] of [
       if (createHash("sha256").update(readFileSync(tmp)).digest("hex") !== digest)
         throw Error("Bad download " + url);
       renameSync(tmp, file);
+      if (cached) {
+        mkdirSync(process.env.HUSK_CACHE_DIR, { recursive: true });
+        copyFileSync(file, cached);
+      }
     } finally {
       rmSync(tmp, { force: true });
     }
@@ -122,34 +192,123 @@ for (const [url, digest, engine] of [
     writeFileSync("bin/stdlib/python3.15/lib-dynload/keep", "");
     copyFileSync(".runtime/python315/LICENSE", "bin/cpython-LICENSE");
   }
-  if (file.endsWith(".xz")) run("tar", ["xf", file, "-C", ".runtime"]);
+  if (file.endsWith(".xz")) {
+    const extracted = file.replace(/\.tar\.xz$/, "");
+    if (!existsSync(extracted)) run("tar", ["xf", file, "-C", ".runtime"]);
+  }
 }
+
 const api = ".runtime/" + wt + "-c-api";
-if (engines.length) copyFileSync(api + "/lib/libwasmtime.a", "engine/vendor/libwasmtime.a");
-if (engines.includes("ts"))
-  run(".runtime/" + wt + "/wasmtime", [
-    ...aot,
-    process.env.HUSK_STRIP_WASM ?? "strip/target/wasm32-wasip1/release/husk-strip.wasm",
-    "-o",
-    ".runtime/strip.cwasm",
-  ]);
-for (const name of engines) {
-  const source = name === "py" ? "python315/python" : "qjs-wasi";
-  run(".runtime/" + wt + "/wasmtime", [
-    ...aot,
-    ".runtime/" + source + ".wasm",
-    "-o",
-    ".runtime/" + (name === "ts" ? "js" : name) + ".cwasm",
-  ]);
+const wasmtimeBin = ".runtime/" + wt + "/wasmtime";
+
+// Non-WASI, interactive, debugger, and asset-heavy stdlib entries omitted from CPython WASI.
+const stdlibPrune = [
+  "profiling",
+  "pydoc_data",
+  "_pyrepl",
+  "unittest",
+  "ctypes",
+  "asyncio",
+  "concurrent",
+  "multiprocessing",
+  "xmlrpc",
+  "wsgiref",
+  "dbm",
+  "sqlite3",
+  "__phello__",
+  "turtle.py",
+  "pdb.py",
+  "doctest.py",
+  "pydoc.py",
+  "cProfile.py",
+  "profile.py",
+  "pstats.py",
+  "trace.py",
+  "tracemalloc.py",
+  "bdb.py",
+  "cmd.py",
+  "rlcompleter.py",
+  "webbrowser.py",
+  "antigravity.py",
+  "this.py",
+  "ftplib.py",
+  "poplib.py",
+  "imaplib.py",
+  "smtplib.py",
+  "socketserver.py",
+  "pty.py",
+  "tty.py",
+  "tabnanny.py",
+  "modulefinder.py",
+  "pyclbr.py",
+  "zipapp.py",
+  "wave.py",
+  "mailbox.py",
+  "netrc.py",
+  "getpass.py",
+  "__hello__.py",
+  "_aix_support.py",
+  "_android_support.py",
+  "_apple_support.py",
+  "_ios_support.py",
+  "_osx_support.py",
+  "tomllib/mypy.ini",
+];
+
+if (engines.length) {
+  const libWasmtime =
+    process.env.HUSK_WASMTIME_LIB ?? "engine/runtime/target/release/libwasmtime.a";
+  copyFileSync(libWasmtime, "engine/vendor/libwasmtime.a");
+
+  if (engines.includes("ts")) {
+    run(wasmtimeBin, [
+      ...aot,
+      process.env.HUSK_STRIP_WASM ?? "strip/target/wasm32-wasip1/release/husk-strip.wasm",
+      "-o",
+      ".runtime/strip.cwasm",
+    ]);
+    copyFileSync(".runtime/strip.cwasm", "bin/native/strip.cwasm");
+  }
+  if (engines.includes("js") || engines.includes("ts")) {
+    run(wasmtimeBin, [...aot, ".runtime/qjs-wasi.wasm", "-o", ".runtime/js.cwasm"]);
+    copyFileSync(".runtime/js.cwasm", "bin/native/js.cwasm");
+  }
+  if (engines.includes("py")) {
+    run(wasmtimeBin, [...aot, ".runtime/python315/python.wasm", "-o", ".runtime/py.cwasm"]);
+    copyFileSync(".runtime/py.cwasm", "bin/native/py.cwasm");
+    for (const rel of stdlibPrune) {
+      rmSync("bin/stdlib/python3.15/" + rel, { recursive: true, force: true });
+    }
+    // Precompile stdlib to legacy .pyc (optimize=0 preserves assert in user code)
+    // and remove .py sources so CPython never parses stdlib source at runtime.
+    run(wasmtimeBin, [
+      "run",
+      "--allow-precompiled",
+      "-W",
+      "fuel=100000000000",
+      ...wasmFeatures,
+      "-O",
+      "memory-reservation=67108864",
+      "-O",
+      "memory-guard-size=65536",
+      "-C",
+      "native-unwind-info=n",
+      "--dir",
+      resolve("bin/stdlib") + "::/lib",
+      ".runtime/py.cwasm",
+      "-I",
+      "-S",
+      "-c",
+      'import compileall, pathlib; compileall.compile_dir("/lib/python3.15", quiet=1, legacy=True, optimize=0); [p.unlink() for p in pathlib.Path("/lib/python3.15").rglob("*.py")]',
+    ]);
+  }
+
   const dir = mkdtempSync(".runtime/build-");
   try {
-    const temp = resolve(dir, "husk");
+    const temp = resolve(dir, "husk-wasm");
     run("clang", [
       ...flags,
       "-I" + api + "/include",
-      "-DHUSK_TYPESCRIPT=" + Number(name === "ts"),
-      "-DHUSK_PYTHON=" + Number(name === "py"),
-
       "-c",
       "engine/adapter.c",
       "-o",
@@ -157,11 +316,13 @@ for (const name of engines) {
     ]);
     run("ar", ["rcs", dir + "/libhusk_adapter.a", dir + "/adapter.o"]);
     renameSync(dir + "/libhusk_adapter.a", "engine/vendor/libhusk_adapter.a");
-    run("blood", ["build", "-o", temp], "engine");
-    run("strip", ["-x", temp]);
-    if (mac) run("codesign", ["-s", "-", "-f", temp]);
-    if (mac) run("codesign", ["--verify", temp]);
-    renameSync(temp, "bin/native/husk-" + name);
+    buildBlood("engine", temp, "s");
+    renameSync(temp, "bin/native/husk-wasm");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+
+  for (const name of engines) {
     wrap(name);
     const input = JSON.stringify({
       files: false,
@@ -173,8 +334,7 @@ for (const name of engines) {
     });
     if (execFileSync("bin/husk-" + name, { input, encoding: "utf8", timeout: 5000 }) !== "7")
       throw Error("Worker failed smoke test");
-  } finally {
-    rmSync(dir, { force: true, recursive: true });
   }
 }
+
 run(process.execPath, ["tools/package.mjs", ...selected]);

@@ -11,6 +11,8 @@
 !isolation/*.h
 !engine/*.blood
 !engine/*.c
+!engine/runtime/Cargo.*
+!engine/runtime/src/*.rs
 !broker/*.blood
 !strip/Cargo.*
 !strip/src/*.rs
