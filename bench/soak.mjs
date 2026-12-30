@@ -14,7 +14,7 @@ for (let i = 0; i < 25; i++) {
       const code =
         j % 4 > 1
           ? 'write_text("/output/x",host("id",input))\nreturn read_text("/output/x")'
-          : 'fs.writeText("/output/x",host("id",input));return fs.readText("/output/x")';
+          : 'fs.writeText("/output/x",await host("id",input));return fs.readText("/output/x")';
       const r = await runs[j % 4]({
         input: id,
         code,

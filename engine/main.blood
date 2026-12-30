@@ -3,6 +3,7 @@ namespace husk
 
 priv extern service Runtime {
     fn execute(mode: u8, rpc: u8, fuel: u64, memory: u64, program: [u8], mut output: [u8]) -> i64 = "husk_execute"
+    fn fuel_remaining() -> u64 = "husk_fuel_remaining"
 }
 
 @derive(std.Json)
@@ -13,12 +14,18 @@ priv struct Request {
     source: str
     input: str
     output: u64
+    fuel: u64
+    memory: u64
 }
 
+// Hard ceilings matching SDK maxLimits.
 priv fn admitted(r: Request) -> bool {
     (r.language == "javascript" || r.language == "typescript" || r.language == "python") &&
-        r.source.len() > 0 && r.source.len() <= 65536 &&
-        r.input.len() <= 65536 && r.output > 0 && r.output <= 262144
+        r.source.len() > 0 && r.source.len() <= 1048576 &&
+        r.input.len() <= 4194304 &&
+        r.output > 0 && r.output <= 8388608 &&
+        r.fuel > 0 && r.fuel <= 100000000000 &&
+        r.memory >= 1048576 && r.memory <= 268435456
 }
 
 priv fn program(r: Request) -> str {
@@ -26,13 +33,28 @@ priv fn program(r: Request) -> str {
     let code = std.json.encode(r.source)
     if r.language == "python" {
         let bridge = if r.rpc { """
-import pathlib, sys
+import pathlib
 def _rpc(op, name, data=""):
-    sys.stderr.write("@" + json.dumps([op, name, data]) + chr(10))
+    sys.stderr.write(_RS + json.dumps([op, name, data], ensure_ascii=False, separators=(",", ":")) + _NL)
     sys.stderr.flush()
-    return json.loads(sys.stdin.readline())
+    line = sys.stdin.readline()
+    if not line:
+        raise RuntimeError("Host bridge closed")
+    return json.loads(line)
 def host(name, value=None):
     return _rpc("host", name, value)
+def host_all(calls):
+    items = []
+    for item in calls:
+        if isinstance(item, (list, tuple)) and len(item) == 1:
+            items.append([item[0], None])
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            items.append([item[0], item[1]])
+        else:
+            raise TypeError("host_all expects an iterable of (name, value) or (name,) pairs")
+    if not items:
+        return []
+    return _rpc("hostBatch", "", items)
 def read_text(path):
     return _rpc("read", str(path))
 def write_text(path, text):
@@ -42,63 +64,220 @@ pathlib.Path.read_text = read_text
 pathlib.Path.write_text = write_text
 """ } else { "" }
         return """
-import ast, json
+import ast, json, sys, traceback
+_NL = chr(10)
+_RS = chr(30)
+_US = chr(31)
+def _diag(msg):
+    safe = str(msg).replace(_RS, "?").replace(_US, "?")
+    sys.stderr.write(_US + safe + _NL)
+    sys.stderr.flush()
+def _fail(code, err):
+    if isinstance(err, SyntaxError):
+        msg = type(err).__name__ + ": " + str(err.msg)
+        if err.lineno is not None:
+            msg += " (line " + str(err.lineno) + (", col " + str(err.offset) + ")" if err.offset is not None else ")")
+        _diag(msg)
+    else:
+        _diag("".join(traceback.format_exception_only(type(err), err)).strip())
+    sys.exit(code)
 $bridge
-input = json.loads($data)
-tree = ast.parse("def run(): pass")
-tree.body[0].body = ast.parse($code).body or [ast.Pass()]
-exec(compile(ast.fix_missing_locations(tree), "<guest>", "exec"))
-print(json.dumps(run(), allow_nan=False, separators=(",", ":")))
+_code = 0
+_err = None
+try:
+    _tree = ast.parse("def run(): pass")
+    _tree.body[0].body = ast.parse($code, "<guest>").body or [ast.Pass()]
+    _compiled = compile(ast.fix_missing_locations(_tree), "<guest>", "exec")
+except SyntaxError as _e:
+    _code, _err = 6, _e
+except MemoryError as _e:
+    _code, _err = 7, _e
+except BaseException as _e:
+    _code, _err = 2, _e
+if _code:
+    _fail(_code, _err)
+try:
+    input = json.loads($data)
+    exec(_compiled)
+    _out = json.dumps(run(), allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+except MemoryError as _e:
+    _is_explicit = bool(_e.args)
+    if not _is_explicit and _e.__traceback__ is not None:
+        import dis
+        _tb = _e.__traceback__
+        while _tb.tb_next is not None:
+            _tb = _tb.tb_next
+        _op = _tb.tb_frame.f_code.co_code[_tb.tb_lasti]
+        _is_explicit = (_op == dis.opmap.get("RAISE_VARARGS", -1))
+    _code, _err = (2 if _is_explicit else 7), _e
+except SystemExit as _e:
+    _code, _err = 2, RuntimeError("Guest code called sys.exit(" + repr(_e.code) + ")")
+except BaseException as _e:
+    _code, _err = 2, _e
+if _code:
+    _fail(_code, _err)
+print(_out)
 """
     }
     if r.rpc {
         return """
 (async () => {
+const _err = std.err, _in = std.in, _exit = std.exit;
+delete globalThis.std;
+delete globalThis.os;
+globalThis.InternalError = class InternalError extends Error { constructor(m) { super(m); this.name = "InternalError"; } };
+const _NL = String.fromCharCode(10);
+const _RS = String.fromCharCode(30);
+const _US = String.fromCharCode(31);
+const _diag = (msg) => {
+    const safe = String(msg).replaceAll(_RS, "?").replaceAll(_US, "?");
+    _err.puts(_US + safe + _NL);
+    _err.flush();
+};
+const _fail = (code, err) => {
+    const text = err && err.stack ? String(err) + _NL + String(err.stack) : String(err);
+    _diag(text);
+    _exit(code);
+};
 const rpc = (op, name, data="") => {
-    std.err.puts("@"+JSON.stringify([op,name,data])+String.fromCharCode(10));
-    std.err.flush();
-    return JSON.parse(std.in.getline());
+    _err.puts(_RS + JSON.stringify([op,name,data]) + _NL);
+    _err.flush();
+    const line = _in.getline();
+    if (line === null) throw new Error("Host bridge closed");
+    return JSON.parse(line);
+};
+let pending = [];
+let scheduled = false;
+const flush = () => {
+    scheduled = false;
+    const batch = pending;
+    pending = [];
+    if (!batch.length) return;
+    try {
+        const results = batch.length === 1
+            ? [rpc("host", batch[0].name, batch[0].data)]
+            : rpc("hostBatch", "", batch.map((item) => [item.name, item.data]));
+        for (let i = 0; i < batch.length; i++) batch[i].resolve(results[i]);
+    } catch (err) {
+        for (let i = 0; i < batch.length; i++) batch[i].reject(err);
+    }
+};
+const snap = (v, d = 0) => {
+    if (v === null || typeof v !== "object" || d > 130) return v;
+    if (Array.isArray(v)) return v.map((x) => snap(x, d + 1));
+    const out = Object.create(null);
+    for (const k of Object.keys(v)) out[k] = snap(v[k], d + 1);
+    return out;
+};
+const scheduleHost = (name, snapped) => new Promise((resolve, reject) => {
+    pending.push({ name, data: snapped, resolve, reject });
+    if (!scheduled) {
+        scheduled = true;
+        queueMicrotask(flush);
+    }
+});
+const host = (name, data = null) => {
+    let snapped;
+    try {
+        snapped = snap(data === undefined ? null : data);
+    } catch (err) {
+        return Promise.reject(err);
+    }
+    return scheduleHost(name, snapped);
+};
+host.all = (calls) => {
+    const normalized = [];
+    try {
+        for (const item of calls) {
+            if (!Array.isArray(item) || item.length < 1 || item.length > 2) {
+                throw new TypeError("host.all expects an iterable of [name, value] or [name] pairs");
+            }
+            const val = item.length > 1 ? item[1] : null;
+            normalized.push([item[0], snap(val === undefined ? null : val)]);
+        }
+    } catch (err) {
+        return Promise.reject(err);
+    }
+    return Promise.all(normalized.map((entry) => scheduleHost(entry[0], entry[1])));
 };
 const fs = {readText: name => rpc("read", name), writeText: (name,text) => rpc("write",name,text)};
-const host = (name,data=null) => rpc("host",name,data);
-const run = Object.getPrototypeOf(async function(){}).constructor("input","fs","host", $code);
-print(JSON.stringify(await run(JSON.parse($data),fs,host)));
+let run;
+try {
+    run = Object.getPrototypeOf(async function(){}).constructor("input","fs","host", $code);
+} catch (err) {
+    _fail(err instanceof SyntaxError ? 6 : 2, err);
+}
+try {
+    const value = await run(JSON.parse($data), fs, host);
+    print(JSON.stringify(value));
+} catch (err) {
+    _fail(2, err);
+}
 })();
 """
     }
     return """
-const input = JSON.parse($data);
-const run = Object.getPrototypeOf(async function(){}).constructor("input", $code);
-const value = await run(input);
-print(JSON.stringify(value));
+(async () => {
+const _err = std.err, _exit = std.exit;
+delete globalThis.std;
+delete globalThis.os;
+globalThis.InternalError = class InternalError extends Error { constructor(m) { super(m); this.name = "InternalError"; } };
+const _NL = String.fromCharCode(10);
+const _RS = String.fromCharCode(30);
+const _US = String.fromCharCode(31);
+const _diag = (msg) => {
+    const safe = String(msg).replaceAll(_RS, "?").replaceAll(_US, "?");
+    _err.puts(_US + safe + _NL);
+    _err.flush();
+};
+const _fail = (code, err) => {
+    const text = err && err.stack ? String(err) + _NL + String(err.stack) : String(err);
+    _diag(text);
+    _exit(code);
+};
+let run;
+try {
+    run = Object.getPrototypeOf(async function(){}).constructor("input", $code);
+} catch (err) {
+    _fail(err instanceof SyntaxError ? 6 : 2, err);
+}
+try {
+    const input = JSON.parse($data);
+    const value = await run(input);
+    print(JSON.stringify(value));
+} catch (err) {
+    _fail(2, err);
+}
+})();
 """
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, Runtime } {
-        let bytes = std.sys.Stdio.read_all_bytes(1048576)?
+        let bytes = std.sys.Stdio.read_all_bytes(16777216)?
         let s = bytes.to_str() catch { std.Malformed { .. } => return 1 }
         let r: Request = std.json.decode(s) catch { std.json.Bad { .. } => return 1 }
         if !admitted(r) { return 1 }
+        let remaining_fuel: u64 = r.fuel
         if r.language == "typescript" {
-            let stripped = Vec.filled<u8>(65536, 0)
+            let strip_cap: u64 = if r.source.len() + 1024 > 65536 { r.source.len() + 1024 } else { 65536 }
+            let stripped = Vec.filled<u8>(strip_cap, 0)
             let src = std.bytes.of_str(r.source)
-            let size = Runtime.execute(2, 0, 300000000, 33554432, src, mut stripped.items.slice_mut(0, 65536))
+            // Share a single total fuel budget across TypeScript stripping and execution.
+            let size = Runtime.execute(2, 0, remaining_fuel, r.memory, src, mut stripped.items.slice_mut(0, strip_cap))
             if size == -4 { return 4 }
             if size == -5 { return 5 }
-            if size <= 0 || size > 65536 { return 6 }
+            if size == -7 { return 7 }
+            if size <= 0 || size.to_u64() > strip_cap { return 6 }
+            remaining_fuel = Runtime.fuel_remaining()
+            if remaining_fuel == 0 { return 4 }
             r.source = std.text.from_utf8_slice(stripped.view_of()[0..size.to_u64()]) catch { std.Malformed { .. } => return 6 }
         }
         let rpc: u8 = if r.rpc { 1 } else { 0 }
         let py: u8 = if r.language == "python" { 1 } else { 0 }
-        // The filesystem profile also pays for the guest text codecs on each transfer.
-        let fuel: u64 = if r.files && r.rpc {
-            if py == 1 { 6000000000 } else { 1000000000 }
-        } else if py == 1 { 4000000000 } else { 100000000 }
-        let memory: u64 = if py == 1 { 67108864 } else { 16777216 }
         let script = std.bytes.of_str(program(r))
         let out = Vec.filled<u8>(r.output + 1, 0)
-        let n = Runtime.execute(py, rpc, fuel, memory, script, mut out.items.slice_mut(0, r.output + 1))
+        let n = Runtime.execute(py, rpc, remaining_fuel, r.memory, script, mut out.items.slice_mut(0, r.output + 1))
         if n < 0 { return (0 - n).to_u8() }
         if n == 0 || n.to_u64() > out.len() { return 2 }
         let end = n.to_u64()
@@ -108,12 +287,31 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     }
 }
 
-test "admission rejects invalid size and language" {
-    let r = Request { files: false, rpc: false, language: "python", source: "pass", input: "null", output: 262144 }
+test "admission rejects invalid size, limits, and language" {
+    let r = Request {
+        files: false,
+        rpc: false,
+        language: "python",
+        source: "pass",
+        input: "null",
+        output: 8388608,
+        fuel: 2000000000,
+        memory: 67108864,
+    }
     assert admitted(r)
     r.output += 1
     assert !admitted(r)
     r.output = 1
+    r.fuel = 0
+    assert !admitted(r)
+    r.fuel = 100000000001
+    assert !admitted(r)
+    r.fuel = 2000000000
+    r.memory = 1048575
+    assert !admitted(r)
+    r.memory = 268435457
+    assert !admitted(r)
+    r.memory = 67108864
     r.language = "shell"
     assert !admitted(r)
 }

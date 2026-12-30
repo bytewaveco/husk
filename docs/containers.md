@@ -27,7 +27,7 @@ printf '%s' '{"code":"return input.map((x: number) => x * x)","input":[2,3]}' | 
 
 Use all of those flags every time. They supply the [memory limit](https://docs.docker.com/engine/containers/resource_constraints/) for the whole job, the read-only root and the network isolation, which the image cannot set for itself. Keep secrets, host mounts and the Docker socket out of the container.
 
-The last argument is `typescript`, `javascript`, `python` or `cpython`. A request has `code` and, optionally, `input`, `timeoutMs`, `maxOutputBytes` and `filesystem`. [Host functions](files-and-host-functions.md#host-functions) are rejected.
+The last argument is `typescript`, `javascript`, `python` or `cpython`. A request has `code` and, optionally, `input`, `limits`, `timeoutMs`, `maxOutputBytes` and `filesystem`. [Host functions](files-and-host-functions.md#host-functions) are rejected.
 
 The exit code is zero when `ok` is true. A request is limited to 25 MiB, and the whole job to 10 seconds. A job killed for using too much time or memory may exit without writing a result.
 

@@ -358,6 +358,8 @@ if (engines.length) {
       source: name === "ts" ? "const n:number=input; return n+1" : "return input + 1",
       input: "6",
       output: 1,
+      fuel: 2_000_000_000,
+      memory: 67_108_864,
     });
     if (execFileSync("bin/husk-" + name, { input, encoding: "utf8", timeout: 5000 }) !== "7")
       throw Error("Worker failed smoke test");

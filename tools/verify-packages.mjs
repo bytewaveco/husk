@@ -66,8 +66,15 @@ try {
           `
       import {filesystem} from "@bytewaveco/husk/vfs"
       import {capability} from "@bytewaveco/husk/host"
-      import {limits} from "@bytewaveco/husk/core"
-      assert.equal(limits.hostCalls,64)
+      import {limits, defaultLimits, maxLimits} from "@bytewaveco/husk/core"
+      import {createRuntime} from "@bytewaveco/husk/${lang}"
+      assert.equal(limits.maxHostCalls,256)
+      assert.equal(defaultLimits.maxMemoryBytes,67108864)
+      assert.equal(maxLimits.maxFuel,100000000000)
+      const rt = createRuntime({limits:{timeoutMs:3000}})
+      assert.equal(rt.limits.timeoutMs,3000)
+      assert.equal(rt.limits.maxMemoryBytes,defaultLimits.maxMemoryBytes)
+      await rt.close()
       const result=await run({code:${JSON.stringify(script)},filesystem:filesystem({files:{"/input/name":"test"},outputs:[]}),host:{test:capability({parse:v=>v,run:v=>v+"!",result:v=>v})}})
       assert.deepEqual(result,{ok:true,value:"test!",files:{}})
       `,
@@ -75,7 +82,7 @@ try {
       execFileSync(process.execPath, ["consumer.mjs"], { cwd: dir, timeout: 5000 });
       writeFileSync(
         join(dir, "consumer.mts"),
-        `import { ${fn}, type Result } from "@bytewaveco/husk";import {run} from "@bytewaveco/husk/${lang}"; const result:Result=await run({code:"return 1"});void ${fn};void result;`,
+        `import { ${fn}, type Result, type Runtime } from "@bytewaveco/husk";import {run, createRuntime, defaultLimits} from "@bytewaveco/husk/${lang}"; const rt: Runtime = createRuntime({ limits: { timeoutMs: defaultLimits.timeoutMs } }); const result:Result=await rt.run({code:"return 1"}); await rt.close(); void ${fn}; void run; void result;`,
       );
       execFileSync(
         resolve("node_modules/.bin/tsrs"),
