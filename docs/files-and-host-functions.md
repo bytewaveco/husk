@@ -49,7 +49,7 @@ Each path in the snapshot must be listed in `outputs` again. Reusing the first `
 
 ### File limits
 
-Set lower or higher limits with `filesystem({ limits: { maxFiles, maxBytes, maxOperations } })`. The [defaults and maximums](isolation.md#limits) are listed with the others. Files do not count towards `maxOutputBytes`, which limits only the JSON value. Replacing a file is charged for its current size. The byte limit does not promise that a file that large fits in the interpreter's memory, instruction budget or deadline.
+Set lower or higher limits with `filesystem({ limits: { maxFiles, maxBytes, maxOperations } })`. The [defaults and maximums](isolation.md#limits) are listed with the others. Files do not count towards `maxOutputBytes`. Replacing a file is charged for its current size. The byte limit does not promise that a file that large fits in the interpreter's memory, instruction budget or deadline.
 
 ## Host functions
 
