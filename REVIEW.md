@@ -4,11 +4,11 @@ This is a local release candidate. The review covers the SDK, private npm builds
 
 ## Review the change
 
-The local main branch records the original 0.2 prototype at `8034433`. The review branch is `review/runtime-isolation`. Inspect the source change separately from generated benchmark data.
+The 0.2 prototype is commit `8034433`. The branch `review/runtime-isolation` preserves the release candidate at `c7bde0e`. Inspect the source change separately from generated benchmark data.
 
 ```sh
-git diff main...HEAD -- engine broker isolation sdk tools test Dockerfile .dockerignore package.json package-lock.json
-git diff --check main...HEAD
+git diff 8034433..c7bde0e -- engine broker isolation sdk tools test Dockerfile .dockerignore package.json package-lock.json
+git diff --check 8034433..c7bde0e
 ```
 
 The source archive includes the full tree, including the unchanged Blood broker and SWC transform. The adjacent Git bundle includes both branches and can be cloned offline.
