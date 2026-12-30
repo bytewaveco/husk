@@ -6,8 +6,14 @@ import { readFileSync } from "node:fs";
 
 const dryRun = process.argv.includes("--dry-run");
 const { name, version, publishConfig } = JSON.parse(readFileSync("package.json", "utf8"));
+const parts = /^\d+\.\d+\.\d+(?:-([a-z]+)\.\d+)?$/.exec(version);
+if (!parts) throw Error(version + " must look like 1.2.3 or 1.2.3-rc.4");
+const label = parts[1];
+const tag = publishConfig.tag ?? "latest";
+if (tag !== (label ?? "latest"))
+  throw Error(`${version} cannot be published as ${tag}. Set publishConfig.tag to match.`);
 // Pass these explicitly: npm does not report publishConfig's tag for an archive.
-const options = ["--access", publishConfig.access, "--tag", publishConfig.tag ?? "latest"];
+const options = ["--access", publishConfig.access, "--tag", tag];
 const npm = (...args) => execFileSync("npm", args, { stdio: "inherit" });
 
 function view(spec, field) {
@@ -46,18 +52,21 @@ if (dryRun) {
   process.exit();
 }
 
+// Until there is a stable release, `latest` follows the newest candidate, so
+// that a plain `npm install` does not get an older one.
+let follow = true;
 for (const item of packages) {
   const integrity = view(item.id + "@" + version, "dist.integrity");
   const built = "sha512-" + createHash("sha512").update(readFileSync(item.archive)).digest("base64");
   if (integrity && integrity !== built)
     throw Error(`${item.id}@${version} is already published from another build. Use a new version.`);
   item.published = Boolean(integrity);
+  const tags = view(item.id, "dist-tags") ?? {};
+  for (const current of [tags[tag], tags.latest])
+    if (current && older(version, current))
+      throw Error(`${version} is older than ${item.id}@${current}`);
+  if (label && tags.latest && !tags.latest.includes("-")) follow = false;
 }
-const latest = view(name, "dist-tags")?.latest;
-if (latest && older(version, latest)) throw Error(`${version} is older than ${latest}`);
-// Until there is a stable release, `latest` follows the newest candidate, so
-// that a plain `npm install` does not get an older one.
-const follow = !version.includes("-") || !latest || latest.includes("-");
 
 for (const { id, archive, published } of packages) {
   if (!published) npm("publish", archive, ...options);

@@ -56,11 +56,11 @@ CI (`.github/workflows/ci.yml`) runs all of this on Apple Silicon macOS and, thr
 
 `release.yml` in `.github/workflows` is started by hand. It runs CI, then publishes the packages CI built, so nothing is uploaded unless every platform passes.
 
-1. Set the version with `npm version <version> --no-git-tag-version`, commit and merge.
+1. Set the version, as `1.2.3` or `1.2.3-rc.4`, with `npm version <version> --no-git-tag-version`, commit and merge.
 2. Run Release with `dry-run` ticked to go through everything except the upload.
 3. Run Release.
 
-The packages are published under the dist-tag in `publishConfig`, which is `rc` for now. `latest` is moved to them as well while every release is a candidate. For the first stable release, remove `tag` from `publishConfig`.
+The packages are published under the dist-tag in `publishConfig`, which is `rc` for now. `latest` is moved to them as well while every release is a candidate. The tag must match the version: `rc` for `1.2.3-rc.4`, and no `tag` for `1.2.3`.
 
 If a run fails partway through uploading, choose **Re-run failed jobs** on it. That uses the same build, skips what is already up and repairs the tags. A new run builds again, so it refuses to finish a release that another build started. Use a new version instead.
 
