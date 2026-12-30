@@ -27,7 +27,8 @@ static wasm_engine_t *get_engine(void) {
     wasm_config_t *cfg = wasm_config_new();
     if (!cfg) return NULL;
     wasmtime_config_consume_fuel_set(cfg, true);
-    wasmtime_config_memory_reservation_set(cfg, 67108864);
+    wasmtime_config_memory_reservation_set(cfg, 268435456);
+    wasmtime_config_memory_reservation_for_growth_set(cfg, 0);
     wasmtime_config_memory_guard_size_set(cfg, 65536);
     wasmtime_config_native_unwind_info_set(cfg, false);
     shared_engine = wasm_engine_new_with_config(cfg);
