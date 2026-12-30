@@ -543,13 +543,56 @@ test("broker response bound accounts for escaped exported paths and large NUL fi
 });
 
 test("closing a Python runtime during its first run does not leak a Monty pool", async () => {
-  const rt = createPythonRuntime();
-  const firstRun = rt.run({ code: "return 1" });
-  await rt.close();
-  const first = await firstRun;
-  assert.equal(typeof first.ok, "boolean");
-  const after = await rt.run({ code: "return 2" });
-  assertError(after, "runtime", /closed/i);
+  const { Monty } = await import("@pydantic/monty");
+  const originalCreate = Monty.create.bind(Monty);
+  let created = 0;
+  let closed = 0;
+  let gate: Promise<void> | undefined;
+  let onCreateStarted: (() => void) | undefined;
+  Monty.create = (async (...args: Parameters<typeof Monty.create>) => {
+    onCreateStarted?.();
+    if (gate) await gate;
+    const pool = await originalCreate(...args);
+    created++;
+    const originalClose = pool.close.bind(pool);
+    pool.close = async () => {
+      closed++;
+      return originalClose();
+    };
+    return pool;
+  }) as typeof Monty.create;
+  try {
+    // Window 1: close() called immediately while first run awaits loadMonty().
+    const rt1 = createPythonRuntime();
+    const firstRun1 = rt1.run({ code: "return 1" });
+    await rt1.close();
+    const first1 = await firstRun1;
+    assert.equal(closed, created, "Every created Monty pool must be closed after rt1.close()");
+    assertError(first1, "runtime");
+    const after1 = await rt1.run({ code: "return 2" });
+    assertError(after1, "runtime", /closed/i);
+
+    // Window 2: close() called while Monty.create() is in flight.
+    let releaseGate!: () => void;
+    gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const createStarted = new Promise<void>((resolve) => {
+      onCreateStarted = resolve;
+    });
+    const rt2 = createPythonRuntime();
+    const firstRun2 = rt2.run({ code: "return 1" });
+    await createStarted;
+    const closing2 = rt2.close();
+    releaseGate();
+    await closing2;
+    assert.equal(created, 1, "Expected Monty.create() to have run in window 2");
+    assert.equal(closed, 1, "In-flight Monty pool must be closed before rt2.close() resolves");
+    const first2 = await firstRun2;
+    assertError(first2, "runtime");
+  } finally {
+    Monty.create = originalCreate;
+  }
 });
 
 test("CPython unterminated stderr does not interfere with subsequent host RPC frames", async () => {
