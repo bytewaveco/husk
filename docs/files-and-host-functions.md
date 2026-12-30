@@ -25,7 +25,7 @@ const result = await run({
 | `/tmp/` | Read and write. Discarded after the request. |
 | `/output/` | Read and write, but only for the exact paths listed in `outputs`. Pass `[]` to allow none. |
 
-Paths are at most 256 bytes. Dot segments, empty segments, backslashes and control characters are rejected.
+Paths default to at most 256 bytes (configurable via `maxPathBytes` up to 1,024 bytes). Dot segments, empty segments, backslashes and control characters are rejected.
 
 | Language | Read | Write |
 | --- | --- | --- |
@@ -49,18 +49,21 @@ Each path in the snapshot must be listed in `outputs` again. Reusing the first `
 
 ### File limits
 
-Set lower or higher limits with `filesystem({ limits: { maxFiles, maxBytes, maxOperations } })`. The [defaults and maximums](isolation.md#limits) are listed with the others. Files do not count towards `maxOutputBytes`. Replacing a file is charged for its current size. The byte limit does not promise that a file that large fits in the interpreter's memory, instruction budget or deadline.
+Set limits either on the runtime/request (`limits: { maxFiles, maxFileBytes, maxFileOperations, maxPathBytes }`) or per filesystem with `filesystem({ limits: { maxFiles, maxBytes, maxOperations, maxPathBytes } })`. Omitted fields inside `filesystem()` inherit from the executing runtime's limits. The [defaults and maximums](isolation.md#limits) are listed with the others. Files do not count towards `maxResultBytes`. Replacing a file is charged for its current size. The byte limit does not promise that a file that large fits in the interpreter's memory, instruction budget or deadline.
 
 ## Host functions
 
-A host function runs in your application, with your application's privileges. Code calls it by name with one JSON value: `await host(name, value)` in TypeScript and JavaScript, `host(name, value)` in Python.
+A host function runs in your application, with your application's privileges. Code calls it by name with one JSON value:
+
+- **TypeScript and JavaScript**: `await host(name, value)` returns a Promise. Concurrent calls such as `await Promise.all([host("a", 1), host("b", 2)])` or `await host.all([["a", 1], ["b", 2]])` are batched automatically and execute in parallel on the host up to `limits.maxHostConcurrency`.
+- **Python (Monty and CPython)**: `host(name, value)` is synchronous, and `host_all([("a", 1), ("b", 2)])` executes a batch of calls in parallel on the host up to `limits.maxHostConcurrency` and returns the results in order.
 
 ```ts
-import { capability } from "@bytewaveco/husk/host";
+import { capability, PublicCapabilityError } from "@bytewaveco/husk/host";
 
 const upper = capability({
   parse: (value) => {
-    if (typeof value !== "string") throw new TypeError("Expected text");
+    if (typeof value !== "string") throw new PublicCapabilityError("Expected text");
     return value;
   },
   run: async (text, signal) => {
@@ -70,12 +73,16 @@ const upper = capability({
   result: (value) => String(value),
 });
 
-await run({ code: 'return await host("upper", "hi")', host: { upper }, maxHostCalls: 1 });
+await run({
+  code: 'return await Promise.all([host("upper", "hi"), host("upper", "there")])',
+  host: { upper },
+  limits: { maxHostCalls: 2, maxHostConcurrency: 2 },
+});
 ```
 
 - `parse` receives whatever the untrusted code sent. Check it as you would a request from the internet.
 - `result` checks what goes back.
 - Scope each function to the caller. Do not grant secrets, broad file access or unrestricted network access through one.
-- Calls run one at a time. Arguments and results are each limited to 64 KiB of JSON.
-- If a function throws, or the code calls one you did not grant, the request fails with `denied`. The code does not see your error. If the request has no grants at all, `host` does not exist, and calling it fails with `guest`.
-- Use `signal` to stop work when the request is cancelled or times out. A timeout cannot undo effects that already happened, or stop a function that ignores the signal.
+- Arguments and results are each bounded by `limits.maxHostPayloadBytes` (64 KiB default, up to 4 MiB). Aggregate responses for a single parallel batch are bounded at 32 MiB.
+- If a function throws, or the code calls one you did not grant, the request fails with `denied`. Ordinary exceptions report only the capability name and failing phase without leaking private exception details; throw `PublicCapabilityError` when you intentionally want to surface a safe diagnostic message. If the request has no grants at all, `host` does not exist, and calling it fails with `guest`.
+- Use `signal` to stop work when the request is cancelled, times out, or a sibling call in a parallel batch fails. A timeout cannot undo effects that already happened, or stop a function that ignores the signal.

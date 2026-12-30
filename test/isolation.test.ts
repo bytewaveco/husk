@@ -21,7 +21,7 @@ test("launcher enforces OS policy and its own deadline without a JS timer", (t) 
   assert.equal(readFileSync(fixture, "utf8"), "private");
   const timed = spawnSync(guard, [], { env: { HUSK_WALL_MS: "150" }, timeout: 2500 });
   assert.equal(timed.signal, "SIGALRM");
-  assert.equal(spawnSync(guard, [], { env: { HUSK_WALL_MS: "5001" } }).status, 5);
+  assert.equal(spawnSync(guard, [], { env: { HUSK_WALL_MS: "900001" } }).status, 5);
 });
 test("CPython has the packaged standard library", async () => {
   assert.deepEqual(

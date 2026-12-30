@@ -3,7 +3,7 @@ Package {
     entry: "husk.main"
     caps: [.Stdio]
     ffi: Ffi {
-        symbols: ["husk_execute"]
+        symbols: ["husk_execute", "husk_fuel_remaining"]
         linux: Link {
             lib_dirs: ["vendor"]
             libs: ["husk_adapter", "wasmtime", "dl", "pthread", "m"]

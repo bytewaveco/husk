@@ -18,12 +18,25 @@
 #include "linux.h"
 #endif
 
+// Hard wall-clock ceiling matching SDK maxLimits.timeoutMs (15 minutes).
+#define MAX_WALL_MS 900000L
+#define MONTY_BACKSTOP_MS 900500L
+
 static void stop(void) { _exit(5); }
 static void limit(int kind, rlim_t value) {
     struct rlimit old;
     if (getrlimit(kind, &old)) stop();
     if (old.rlim_max < value) value = old.rlim_max;
     if (setrlimit(kind, &(struct rlimit){value, value})) stop();
+}
+
+static long parse_wall_ms(const char *budget, long max_ms) {
+    if (!budget || !budget[0]) stop();
+    errno = 0;
+    char *end = NULL;
+    long value = strtol(budget, &end, 10);
+    if (errno || !end || *end != '\0' || value < 1 || value > max_ms) stop();
+    return value;
 }
 
 #ifdef __APPLE__
@@ -93,21 +106,22 @@ int main(int argc, char **argv) {
     sigaddset(&unblock, SIGALRM);
     if (sigprocmask(SIG_UNBLOCK, &unblock, NULL)) stop();
     // The hard backstop also covers startup, blocking RPC and a stalled parent.
-    long ms = 5500;
+    long ms = monty ? MONTY_BACKSTOP_MS : 5000L;
     const char *budget = getenv("HUSK_WALL_MS");
-    if (!monty && budget) {
-        long value = strtol(budget, NULL, 10);
-        if (value < 1 || value > 5000) stop();
-        ms = value;
+    if (budget) {
+        ms = parse_wall_ms(budget, monty ? MONTY_BACKSTOP_MS : MAX_WALL_MS);
     }
     struct itimerval timer = {.it_value = {ms / 1000, (int)(ms % 1000) * 1000}};
     if (setitimer(ITIMER_REAL, &timer, NULL)) stop();
     limit(RLIMIT_CORE, 0);
-    limit(RLIMIT_FSIZE, 64UL * 1024 * 1024); // Wasmtime uses anonymous memory files.
-    limit(RLIMIT_CPU, 5);
+    // Wasmtime uses anonymous memory files up to configured maxMemoryBytes (256 MiB ceiling).
+    limit(RLIMIT_FSIZE, 256UL * 1024 * 1024);
+    rlim_t cpu = (rlim_t)((ms + 999) / 1000);
+    if (cpu < 1) cpu = 1;
+    limit(RLIMIT_CPU, cpu);
     limit(RLIMIT_NOFILE, 64);
 #ifndef __APPLE__
-    limit(RLIMIT_AS, 512UL * 1024 * 1024);
+    limit(RLIMIT_AS, 1024UL * 1024 * 1024);
 #endif
     if (restrict_worker(worker, wasm ? image : NULL, ts ? strip_img : NULL, python ? lib : NULL)) stop();
     char library[PATH_MAX + 32], img_env[PATH_MAX + 32], strip_env[PATH_MAX + 32];

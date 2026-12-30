@@ -4,38 +4,40 @@ Husk has not had an independent security audit. This page says what it enforces,
 
 ## Limits
 
-| Resource | Default | Maximum |
+Every runtime (`typescript`, `javascript`, `python`, and `cpython`) shares the exact same safe defaults (`defaultLimits`) and maximum ceilings (`maxLimits`) exported from `@bytewaveco/husk/core` and every language subpath:
+
+| Limit | Default | Maximum |
 | --- | ---: | ---: |
-| Source and encoded JSON input, each | 64 KiB | 64 KiB |
-| JSON value returned | 64 KiB | 256 KiB |
-| Wall time | 2 seconds | 5 seconds |
-| Host calls | 16 | 64 |
-| File contents combined | 4 MiB | 4 MiB |
-| Files, including input and scratch | 128 | 256 |
-| File reads and writes combined | 256 | 1,024 |
+| `timeoutMs` (wall time) | 2,000 ms | 900,000 ms |
+| `maxFuel` (instructions / compute) | 2,000,000,000 | 100,000,000,000 |
+| `maxMemoryBytes` (guest memory) | 64 MiB | 256 MiB |
+| `maxSourceBytes` (source code) | 64 KiB | 1 MiB |
+| `maxInputBytes` (JSON input) | 64 KiB | 4 MiB |
+| `maxResultBytes` (JSON return value) | 64 KiB | 8 MiB |
+| `maxHostCalls` (total host calls) | 16 | 256 |
+| `maxHostConcurrency` (parallel host calls) | 4 | 32 |
+| `maxHostPayloadBytes` (host arg/response) | 64 KiB | 4 MiB |
+| `maxHostGrants` (registered capabilities) | 64 | 256 |
+| `maxJsonDepth` (JSON nesting depth) | 64 | 128 |
+| `maxConcurrency` (concurrent runs per runtime) | 8 | 64 |
+| `maxFileBytes` (VFS combined bytes) | 4 MiB | 64 MiB |
+| `maxFiles` (VFS file count) | 128 | 1,024 |
+| `maxFileOperations` (VFS reads + writes) | 256 | 4,096 |
+| `maxPathBytes` (VFS path length) | 256 | 1,024 |
 
-Set `timeoutMs`, `maxOutputBytes`, `maxHostCalls` and `signal` on the request, and the file limits [on the filesystem](files-and-host-functions.md#file-limits). `@bytewaveco/husk/core` exports the maximums as `limits`.
+Override defaults per runtime instance with `createRuntime({ limits })` or per request with `run({ code, limits })` (top-level `timeoutMs`, `maxOutputBytes`, and `maxHostCalls` remain accepted as shorthand). Each custom runtime instance owns its own concurrency slot pool bounded by `limits.maxConcurrency`; the default top-level `run*` functions share the default pool of 8 slots and return `busy` beyond that.
 
-Each loaded copy of the SDK runs up to eight requests at once and returns `busy` beyond that.
-
-| Runtime | Memory | Budget | With files granted |
-| --- | ---: | ---: | ---: |
-| QuickJS-NG (TypeScript, JavaScript) | 16 MiB | 100 million fuel | 1 billion fuel |
-| SWC type stripping | 32 MiB | 300 million fuel | 300 million fuel |
-| CPython | 64 MiB | 4 billion fuel | 6 billion fuel |
-| Monty (Python) | 16 MB | 250 ms of running | 250 ms of running |
-
-Monty has a time limit instead of fuel: 250 ms of running Python across the whole request, not counting time spent waiting for host functions. Running out of it is reported as `fuel`, like the others. A cancelled request ends when the code next makes a call, finishes or uses up that time.
+Wasmtime runtimes (`typescript`, `javascript`, `cpython`) enforce `maxFuel` directly as WebAssembly instructions (including SWC TypeScript stripping) and enforce `maxMemoryBytes` via Wasmtime's store limiter (plus `--memory-limit` on QuickJS-NG). Monty maps `maxFuel` proportionally to its per-feed compute time limit (`2,000,000,000` fuel = 250 ms, paused during host waits), enforces `maxMemoryBytes` directly, and terminates the worker subprocess immediately with `SIGKILL` on wall-clock timeout or `AbortSignal` cancellation.
 
 ## Layers
 
-**WebAssembly.** TypeScript, JavaScript and CPython run in Wasmtime 52.0.1 from precompiled images at fixed paths. The worker contains no compiler and does not inherit the host environment. Only CPython sees a directory: its own standard library, read-only. Code in `engine/` admits requests and sets the budgets.
+**WebAssembly.** TypeScript, JavaScript and CPython run in Wasmtime 52.0.1 from precompiled images at fixed paths. The worker contains no compiler and does not inherit the host environment. Only CPython sees a directory: its own standard library, read-only. Code in `engine/` admits requests and sets the configured budgets.
 
 **Monty.** Python runs in a separate native process used once. It is not WebAssembly, so its isolation depends on Monty itself and on the launcher below. The package includes a fixed Monty executable, and `PATH` or `MONTY_BIN` cannot select another.
 
-**The launcher.** `isolation/guard.c` starts every worker and the broker. It replaces the environment with a fixed one, disables core dumps, limits CPU time, file size and descriptors, and sets a kernel timer that works even if Node is stalled. The timer is the time the request has left, or 5.5 seconds for Monty. It then applies the operating system's sandbox. If any step fails, nothing runs.
+**The launcher.** `isolation/guard.c` starts every worker and the broker. It replaces the environment with a fixed one, disables core dumps, limits CPU time, file size and descriptors, and sets a kernel timer that works even if Node is stalled. It then applies the operating system's sandbox. If any step fails, nothing runs.
 
-- **Linux** needs [Landlock](https://docs.kernel.org/userspace-api/landlock.html) ABI 3 (kernel 6.2) or newer. The process can open only its own binary and images, the loader, a few system libraries, `/dev/null` and, for CPython, the standard library. A [seccomp allowlist](https://docs.kernel.org/userspace-api/seccomp_filter.html) blocks sockets and new processes. Each worker has a 512 MiB address space limit.
+- **Linux** needs [Landlock](https://docs.kernel.org/userspace-api/landlock.html) ABI 3 (kernel 6.2) or newer. The process can open only its own binary and images, the loader, a few system libraries, `/dev/null` and, for CPython, the standard library. A [seccomp allowlist](https://docs.kernel.org/userspace-api/seccomp_filter.html) blocks sockets and new processes. Each worker has a 1 GiB address space limit.
 - **macOS** uses the deprecated `sandbox_init` interface. It has no address space or total memory limit. Use it for development.
 
 **The broker.** `broker/main.blood` holds a request's files, checks grants and counts calls. Its only capability is standard input and output. The SDK relays messages to it and also checks each one itself.

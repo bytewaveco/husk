@@ -13,7 +13,7 @@
 > [!NOTE]
 > **Release candidate.** Husk has not had an independent security audit. Get one before you run code from several tenants, and read [what is and is not isolated](docs/isolation.md). macOS is supported for development only.
 
-Give Husk a function body and a JSON input. It returns a JSON value or the name of what went wrong. The code gets no network, environment, host files or npm packages. It can reach only the text files and functions you grant for that request.
+Give Husk a function body and a JSON input. It returns a JSON value or a structured failure with an actionable message. The code gets no network, environment, host files or npm packages. It can reach only the text files and functions you grant for that request.
 
 ## Get started
 
@@ -24,21 +24,33 @@ npm install @bytewaveco/husk@rc
 ```
 
 ```ts
-import { run } from "@bytewaveco/husk/typescript";
+import { run, createRuntime } from "@bytewaveco/husk/typescript";
 
 const result = await run({
   code: "return input.filter((n: number) => n > 5)",
   input: [1, 6, 7],
+  limits: { timeoutMs: 1_000, maxResultBytes: 4_096 },
 });
 
 if (result.ok) console.log(result.value); // [6, 7]
-else console.error(result.error);
+else console.error(result.error, result.message);
+
+// Or configure a runtime with custom default limits:
+const runtime = createRuntime({
+  limits: {
+    timeoutMs: 10_000,
+    maxFuel: 10_000_000_000,
+    maxMemoryBytes: 128 * 1024 * 1024,
+    maxHostConcurrency: 8,
+  },
+});
 ```
 
 Code that never finishes is stopped, and your process carries on.
 
 ```ts
-await run({ code: "while (true) {}" }); // { ok: false, error: "fuel" }
+await run({ code: "while (true) {}" });
+// { ok: false, error: "fuel", message: "Execution exceeded instruction fuel budget (2000000000)..." }
 ```
 
 ## Languages
@@ -52,11 +64,11 @@ await run({ code: "while (true) {}" }); // { ok: false, error: "fuel" }
 
 Each time is a whole `run` call that sums 100 squares, including starting and discarding the process. It is the median of 30 runs on an Apple M6 with Node 24.22 ([samples](bench/packaged-ms.json)).
 
-Every import exports `run`. The package root exports all four as `runTypeScript`, `runJavaScript`, `runPython` and `runCPython`. TypeScript is stripped, not type-checked.
+Every language import exports the exact same interface (`run`, `createRuntime`, its named runner/factory, `defaultLimits`, `minLimits`, `maxLimits`, and `limits`) with identical safe defaults. The package root exports all four as `runTypeScript`, `runJavaScript`, `runPython`, `runCPython` and `createTypeScriptRuntime`, `createJavaScriptRuntime`, `createPythonRuntime`, `createCPythonRuntime`. TypeScript is stripped, not type-checked.
 
 ## Files and host functions
 
-Grant a request the files it can read, the paths it can write and the functions it can call.
+Grant a request the files it can read, the paths it can write and the functions it can call — sequentially or in parallel.
 
 ```ts
 import { run } from "@bytewaveco/husk/python";
@@ -66,7 +78,8 @@ import { filesystem } from "@bytewaveco/husk/vfs";
 const prices: Record<string, number> = { tea: 3, cake: 5 };
 
 const result = await run({
-  code: `total = sum(host("price", item) for item in read_text("/input/order.txt").split())
+  code: `items = read_text("/input/order.txt").split()
+total = sum(host_all([("price", item) for item in items]))
 write_text("/output/receipt.txt", f"Total: {total}")
 return total`,
   filesystem: filesystem({
@@ -94,9 +107,9 @@ return total`,
 
 ## What you get
 
-- **[Two layers of isolation](docs/isolation.md).** TypeScript, JavaScript and CPython run in WebAssembly with fixed memory and instruction budgets. On Linux, every native process also runs under Landlock and a seccomp allowlist. If the sandbox cannot be set up, nothing runs.
-- **[Limits on everything](docs/isolation.md#limits).** Source, input, output, time, file operations and host calls all have defaults and hard maximums.
-- **Errors you can switch on.** A failed request returns one of ten names, such as `timeout`, `denied` or `syntax`. Failed requests never return files.
+- **[Two layers of isolation](docs/isolation.md).** TypeScript, JavaScript and CPython run in WebAssembly with configurable memory and instruction budgets. On Linux, every native process also runs under Landlock and a seccomp allowlist. If the sandbox cannot be set up, nothing runs.
+- **[Consistent limits on everything](docs/isolation.md#limits).** Timeout, fuel, memory, source/input/result sizes, parallel host calls, JSON depth, runtime concurrency, and file quotas all share the exact same safe defaults across every runtime and can be overridden per runtime or per request.
+- **Actionable errors you can switch on.** Every failed request returns `{ ok: false, error, message }` with one of eleven failure codes (`busy`, `invalid`, `cancelled`, `timeout`, `overflow`, `fuel`, `memory`, `syntax`, `guest`, `denied`, `runtime`) and a clear diagnostic message. Failed requests never return files.
 - **[A container for single jobs](docs/containers.md).** Send a JSON request to stdin and read the result from stdout.
 
 ## Built on

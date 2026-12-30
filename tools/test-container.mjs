@@ -22,7 +22,15 @@ function check(lang, request, want) {
     { encoding: "utf8", input: JSON.stringify(request), timeout: 15000 },
   );
   assert.equal(status, want.ok ? 0 : 1, lang + " " + stderr + " " + stdout);
-  assert.deepEqual(JSON.parse(stdout), want);
+  const parsed = JSON.parse(stdout);
+  if (want.ok) {
+    assert.deepEqual(parsed, want);
+  } else {
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.error, want.error);
+    assert.equal(typeof parsed.message, "string");
+    assert.ok(parsed.message.length > 0);
+  }
   console.log(lang, want.ok ? "passed" : want.error);
 }
 for (const lang of ["typescript", "javascript", "python", "cpython"]) {

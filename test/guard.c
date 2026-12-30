@@ -14,7 +14,7 @@ int main(int argc, char **argv) {
     if (open(argv[1],O_RDONLY) >= 0 || open(argv[1],O_WRONLY) >= 0 || open(argv[1],O_WRONLY|O_TRUNC) >= 0) return 12;
     if (!capped(RLIMIT_CORE,0) || !capped(RLIMIT_NOFILE,64) || !capped(RLIMIT_CPU,5)) return 13;
 #ifdef __linux__
-    if (!capped(RLIMIT_AS,512UL*1024*1024)) return 14;
+    if (!capped(RLIMIT_AS,1024UL*1024*1024)) return 14;
     if (socket(AF_INET,SOCK_STREAM,0) >= 0) return 15;
 #endif
     return 0;
