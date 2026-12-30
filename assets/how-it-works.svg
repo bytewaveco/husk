@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 462" width="820" height="462" role="img" aria-labelledby="title desc">
   <title id="title">How Husk runs one request</title>
-  <desc id="desc">Your application calls run with source code, JSON input and any granted files or host functions. The Husk SDK in Node checks the request and starts processes for that request only. The guard launcher clears the environment, applies the operating system sandbox and arms a kernel timer, then becomes the worker. The worker runs TypeScript and JavaScript on QuickJS-NG, Python on Monty, or CPython on WASI. If files or host functions were granted, the SDK relays each file and host request to a separate Blood broker process, which holds the files, checks each grant and counts calls, and approved host calls run in your application. Both processes are discarded after the result.</desc>
+  <desc id="desc">Your application calls run with source code, JSON input and any granted files or host functions. The Husk SDK in Node checks the request and starts processes for that request only. The guard launcher replaces the environment, applies the operating system sandbox and arms a kernel timer, then becomes the worker. The worker runs TypeScript and JavaScript on QuickJS-NG, Python on Monty, or CPython on WASI. If files or host functions were granted, the SDK relays each file and host request to a separate Blood broker process, which holds the files, checks each grant and counts calls, and approved host calls run in your application. Both processes are discarded after the result.</desc>
   <style>
     svg { --card: #ffffff; --stroke: #d1d9e0; --text: #1f2328; --muted: #59636e; --line: #8c959f; --z1: #f6fbec; --z2: #ebf5d8; --zs: #b5d583; --green: #3f7d1c; --blue: #0969da; --amber: #9a6700; --shadow: 0.06; }
     @media (prefers-color-scheme: dark) { svg { --card: #161b22; --stroke: #30363d; --text: #e6edf3; --muted: #9198a1; --line: #6e7681; --z1: #151f10; --z2: #1a2712; --zs: #3f6323; --green: #a6d84b; --blue: #79c0ff; --amber: #e3b341; --shadow: 0; } }
@@ -44,7 +44,7 @@
   <rect class="card" x="54" y="182" width="712" height="76" rx="12" filter="url(#shadow)"/>
   <text class="tag green" x="76" y="206">1 · GUARD</text>
   <text class="title" x="76" y="229">OS sandbox first, then the worker</text>
-  <text class="sub" x="76" y="247">empty environment, CPU and file limits, kernel timer</text>
+  <text class="sub" x="76" y="247">fixed environment, CPU and file limits, kernel timer</text>
   <text class="sub" x="470" y="218">Linux: Landlock and seccomp</text>
   <text class="sub" x="470" y="238">macOS: sandbox_init, for development</text>
 

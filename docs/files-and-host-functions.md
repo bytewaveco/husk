@@ -49,7 +49,7 @@ Each path in the snapshot must be listed in `outputs` again. Reusing the first `
 
 ### File limits
 
-Set lower or higher limits with `filesystem({ limits: { maxFiles, maxBytes, maxOperations } })`. The [defaults and maximums](isolation.md#limits) are listed with the others. Replacing a file is charged for its current size. The byte limit does not promise that a file that large fits in the interpreter's memory, instruction budget or deadline.
+Set lower or higher limits with `filesystem({ limits: { maxFiles, maxBytes, maxOperations } })`. The [defaults and maximums](isolation.md#limits) are listed with the others. Files do not count towards `maxOutputBytes`, which limits only the JSON value. Replacing a file is charged for its current size. The byte limit does not promise that a file that large fits in the interpreter's memory, instruction budget or deadline.
 
 ## Host functions
 
@@ -77,5 +77,5 @@ await run({ code: 'return await host("upper", "hi")', host: { upper }, maxHostCa
 - `result` checks what goes back.
 - Scope each function to the caller. Do not grant secrets, broad file access or unrestricted network access through one.
 - Calls run one at a time. Arguments and results are each limited to 64 KiB of JSON.
-- If a function throws or a grant is missing, the request fails with `denied`. The code does not see your error.
+- If a function throws, or the code calls one you did not grant, the request fails with `denied`. The code does not see your error. If the request has no grants at all, `host` does not exist, and calling it fails with `guest`.
 - Use `signal` to stop work when the request is cancelled or times out. A timeout cannot undo effects that already happened, or stop a function that ignores the signal.

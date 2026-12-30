@@ -18,22 +18,22 @@ Set `timeoutMs`, `maxOutputBytes`, `maxHostCalls` and `signal` on the request, a
 
 Each loaded copy of the SDK runs up to eight requests at once and returns `busy` beyond that.
 
-| Runtime | Memory | Instruction or time budget | With files granted |
+| Runtime | Memory | Budget | With files granted |
 | --- | ---: | ---: | ---: |
 | QuickJS-NG (TypeScript, JavaScript) | 16 MiB | 100 million fuel | 1 billion fuel |
 | SWC type stripping | 32 MiB | 300 million fuel | 300 million fuel |
 | CPython | 64 MiB | 4 billion fuel | 6 billion fuel |
-| Monty (Python) | 16 MB | 250 ms | 250 ms |
+| Monty (Python) | 16 MB | 250 ms of running | 250 ms of running |
 
-Monty reports running out of time as `fuel`, like the others.
+Monty has a time limit instead of fuel: 250 ms of running Python across the whole request, not counting time spent waiting for host functions. Running out of it is reported as `fuel`, like the others. A cancelled request ends when the code next makes a call, finishes or uses up that time.
 
 ## Layers
 
 **WebAssembly.** TypeScript, JavaScript and CPython run in Wasmtime 52.0.1 from precompiled images at fixed paths. The worker contains no compiler and does not inherit the host environment. Only CPython sees a directory: its own standard library, read-only. Code in `engine/` admits requests and sets the budgets.
 
-**Monty.** Python runs in a separate native process used once. It is not WebAssembly, so its isolation depends on Monty itself and on the launcher below.
+**Monty.** Python runs in a separate native process used once. It is not WebAssembly, so its isolation depends on Monty itself and on the launcher below. The package includes a fixed Monty executable, and `PATH` or `MONTY_BIN` cannot select another.
 
-**The launcher.** `isolation/guard.c` starts every worker and the broker. It replaces the environment, disables core dumps, limits CPU time, file size and descriptors, and sets a kernel timer that works even if Node is stalled. It then applies the operating system's sandbox. If any step fails, nothing runs.
+**The launcher.** `isolation/guard.c` starts every worker and the broker. It replaces the environment with a fixed one, disables core dumps, limits CPU time, file size and descriptors, and sets a kernel timer that works even if Node is stalled. The timer is the time the request has left, or 5.5 seconds for Monty. It then applies the operating system's sandbox. If any step fails, nothing runs.
 
 - **Linux** needs [Landlock](https://docs.kernel.org/userspace-api/landlock.html) ABI 3 (kernel 6.2) or newer. The process can open only its own binary and images, the loader, a few system libraries, `/dev/null` and, for CPython, the standard library. A [seccomp allowlist](https://docs.kernel.org/userspace-api/seccomp_filter.html) blocks sockets and new processes. Each worker has a 512 MiB address space limit.
 - **macOS** uses the deprecated `sandbox_init` interface. It has no address space or total memory limit. Use it for development.
@@ -59,4 +59,6 @@ Python used to run on CPython. `python` is now Monty, which supports fewer modul
 
 ## Bundlers
 
-Mark `@pydantic/monty` external if you import `python` or the package root. Keep `@bytewaveco/husk` installed at runtime even when you bundle it, because the native workers are found through it.
+Keep `@bytewaveco/husk` installed at runtime even when you bundle it, because the native workers are found through it. It must be the version you bundled: any other fails with `runtime`.
+
+If you import `python` or the package root, mark `@pydantic/monty` external and add it to your own dependencies, at the version Husk uses. Package managers with strict layouts, such as pnpm, do not let your bundle see it otherwise.

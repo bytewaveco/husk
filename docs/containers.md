@@ -31,6 +31,8 @@ The last argument is `typescript`, `javascript`, `python` or `cpython`. A reques
 
 The exit code is zero when `ok` is true. A request is limited to 25 MiB, and the whole job to 10 seconds. A job killed for using too much time or memory may exit without writing a result.
 
+Run Husk from the container's own filesystem. In testing, workers on a directory mounted from a macOS host failed to start under Landlock.
+
 ## Check the image
 
 ```sh

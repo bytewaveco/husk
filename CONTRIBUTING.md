@@ -43,8 +43,8 @@ CI (`.github/workflows/ci.yml`) runs all of this on Apple Silicon macOS and, thr
 
 `npm run build` writes two kinds of package to `dist/`.
 
-- **Published.** `@bytewaveco/husk` is the SDK, about 30 kB. It lists `@bytewaveco/husk-darwin-arm64`, `-linux-arm64` and `-linux-x64` as optional dependencies, about 32 MB each, and npm installs the one that matches. The SDK refuses native workers of any other version.
-- **Private archives.** `husk-<language>.tgz` and `husk-all.tgz` hold the SDK and the workers together for one platform. The container image uses these, and one language takes less disk space.
+- **Published.** `@bytewaveco/husk` is the SDK, about 50 kB. It lists `@bytewaveco/husk-darwin-arm64`, `-linux-arm64` and `-linux-x64` as optional dependencies, about 32 MB each, and npm installs the one that matches. The SDK refuses native workers of any other version.
+- **Private archives.** `husk-<language>.tgz` and `husk-all.tgz` hold the SDK and the workers together for one platform. The container image uses these, and one language takes less disk space. To export the Linux packages, run `docker build --target packages --output type=local,dest=dist/linux .`
 
 ## Benchmarks
 
@@ -62,6 +62,6 @@ CI (`.github/workflows/ci.yml`) runs all of this on Apple Silicon macOS and, thr
 
 The packages are published under the dist-tag in `publishConfig`, which is `rc` for now. `latest` is moved to them as well while every release is a candidate. For the first stable release, remove `tag` from `publishConfig`.
 
-If a run fails partway through uploading, run it again. It skips the native packages that are already up, and publishes the SDK last.
+If a run fails partway through uploading, choose **Re-run failed jobs** on it. That uses the same build, skips what is already up and repairs the tags. A new run builds again, so it refuses to finish a release that another build started. Use a new version instead.
 
 It needs an `NPM_TOKEN` secret that may publish to the `@bytewaveco` scope. Packages get npm provenance only when this repository is public, because npm rejects it from private ones.
