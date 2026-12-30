@@ -69,6 +69,7 @@ for (const item of packages) {
 }
 
 for (const { id, archive, published } of packages) {
-  if (!published) npm("publish", archive, ...options);
-  if (follow) npm("dist-tag", "add", id + "@" + version, "latest");
+  if (published) npm("dist-tag", "add", id + "@" + version, tag);
+  else npm("publish", archive, ...options);
+  if (follow && tag !== "latest") npm("dist-tag", "add", id + "@" + version, "latest");
 }
