@@ -21,6 +21,11 @@ const requested = process.argv.slice(2);
 if (requested.some((lang) => !targets.includes(lang))) throw Error("Invalid SDK target");
 execFileSync("node_modules/.bin/tsrs", ["-p", "tsconfig.build.json"], { stdio: "inherit" });
 
+// Fix the version in the code itself, so that it survives bundling.
+const versioned = readFileSync(".runtime/sdk/version.js", "utf8").replace('"source"', JSON.stringify(version));
+if (!versioned.includes(JSON.stringify(version))) throw Error("Could not set the SDK version");
+writeFileSync(".runtime/sdk/version.js", versioned);
+
 const platformSuffix = process.platform + "-" + process.arch;
 const allPlatformPackages = ["darwin-arm64", "linux-arm64", "linux-x64"].map(
   (suffix) => name + "-" + suffix,
@@ -36,6 +41,7 @@ function copySdkFiles(dir, languages, includeIndex) {
     "vfs",
     "limits",
     "policy",
+    "version",
     ...languages,
     ...(includeIndex ? ["index"] : []),
   ]) {
@@ -96,6 +102,7 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
     "./core": "./sdk/public.js",
     "./vfs": "./sdk/vfs.js",
     "./host": "./sdk/host.js",
+    "./package.json": "./package.json",
   };
   for (const language of languages) {
     exports["./" + language] = "./sdk/" + language + ".js";

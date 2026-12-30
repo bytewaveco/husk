@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { findPackageJSON } from "node:module";
+import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { canStart, permits, settle, type Phase } from "./policy.ts";
 import { isJson, encodeInput } from "./json.ts";
+import { version } from "./version.ts";
 import type { Capability } from "./host.ts";
 import type { Filesystem, Files } from "./vfs.ts";
 import { Denied, startBroker, type Dispatch, type DispatchRaw } from "./broker.ts";
@@ -57,37 +59,40 @@ const workerPaths = new Map<string, string>();
 const packageName = "@bytewaveco/husk";
 const platformPkg = packageName + "-" + process.platform + "-" + process.arch;
 
-function readPackageVersion(manifestPath: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
-    if (parsed && typeof parsed === "object" && "version" in parsed && typeof parsed.version === "string")
-      return parsed.version;
-  } catch {}
-  return undefined;
+// The workers a package provides, if it is the same release as this code. A
+// bundled copy of this code can outlive the version it was built from.
+function workersOf(manifest: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !("version" in parsed) ||
+    !("exports" in parsed) ||
+    !parsed.exports ||
+    typeof parsed.exports !== "object" ||
+    (version !== "source" && parsed.version !== version)
+  )
+    throw Error("Mismatched worker package version");
+  return { ...parsed.exports };
 }
 
 export function resolveWorker(specifier: string): string {
   const cached = workerPaths.get(specifier);
   if (cached) return cached;
-  let resolved: string;
-  try {
-    // Always prefer the package's own bundled worker so hoisted platform
-    // packages can never override a self-contained installation.
-    resolved = fileURLToPath(import.meta.resolve(specifier));
-  } catch {
-    // Look the platform package up from the installed husk package, not from this
-    // module: a bundler may have moved this code, and pnpm does not hoist the
-    // platform package to where the application could see it.
-    const manifest = fileURLToPath(import.meta.resolve(packageName + "/package.json"));
-    const native = createRequire(manifest);
-    const expected = readPackageVersion(manifest);
-    if (
-      !expected ||
-      readPackageVersion(native.resolve(platformPkg + "/package.json")) !== expected
-    )
-      throw Error("Mismatched platform worker package version");
-    resolved = native.resolve(platformPkg + specifier.slice(packageName.length));
+  const subpath = "." + specifier.slice(packageName.length);
+  // Resolve from the installed package, because a bundler may have moved this module.
+  let manifest = fileURLToPath(import.meta.resolve(packageName + "/package.json"));
+  let worker = workersOf(manifest)[subpath];
+  if (worker === undefined) {
+    // The workers are in the platform package. Unlike require.resolve, this
+    // searches node_modules directories only, never NODE_PATH or global folders.
+    const native = findPackageJSON(platformPkg, pathToFileURL(manifest));
+    if (!native) throw Error("Missing " + platformPkg);
+    manifest = native;
+    worker = workersOf(manifest)[subpath];
   }
+  if (typeof worker !== "string") throw Error("Missing worker " + specifier);
+  const resolved = join(dirname(manifest), worker);
   workerPaths.set(specifier, resolved);
   return resolved;
 }

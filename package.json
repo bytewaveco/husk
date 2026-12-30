@@ -39,7 +39,8 @@
     "./cpython": "./sdk/cpython.ts",
     "./worker-ts": "./bin/husk-ts",
     "./worker-monty": "./bin/husk-monty",
-    "./worker-broker": "./bin/husk-broker"
+    "./worker-broker": "./bin/husk-broker",
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "node tools/build.mjs",

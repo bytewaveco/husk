@@ -190,6 +190,22 @@ for (const [fn, code] of [
       cwd: dir,
       timeout: 5000,
     });
+    const expectRuntimeError = (env) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { runJavaScript } from "@bytewaveco/husk"; const r = await runJavaScript({ code: "return 1" }); if (r.error !== "runtime") throw Error(JSON.stringify(r));`,
+        ],
+        { cwd: dir, timeout: 5000, env: { ...process.env, ...env } },
+      );
+    // Without the platform package, a copy in a global folder must not be used.
+    const elsewhere = join(dir, "global");
+    mkdirSync(join(elsewhere, "@bytewaveco"), { recursive: true });
+    renameSync(nested, join(elsewhere, nativePkgName));
+    expectRuntimeError({ NODE_PATH: elsewhere });
+    renameSync(join(elsewhere, nativePkgName), nested);
     if (bundler) {
       bundler.buildSync({
         absWorkingDir: dir,
@@ -204,19 +220,15 @@ for (const [fn, code] of [
     }
     // Verify version mismatch between wrapper and platform package fails closed
     // even when all worker exports remain intact.
-    const nativePkgJson = join(nested, "package.json");
-    const nativeManifest = JSON.parse(readFileSync(nativePkgJson, "utf8"));
-    nativeManifest.version = "0.0.0-mismatch";
-    writeFileSync(nativePkgJson, JSON.stringify(nativeManifest, null, 2));
-    execFileSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import { runJavaScript } from "@bytewaveco/husk"; const r = await runJavaScript({ code: "return 1" }); if (r.error !== "runtime") throw Error(JSON.stringify(r));`,
-      ],
-      { cwd: dir, timeout: 5000 },
-    );
+    const setVersion = (path, version) => {
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify({ ...manifest, version }, null, 2));
+    };
+    setVersion(join(nested, "package.json"), "0.0.0-mismatch");
+    expectRuntimeError();
+    // The code's own version counts, not that of the wrapper installed beside it.
+    setVersion(join(dir, "node_modules/@bytewaveco/husk/package.json"), "0.0.0-mismatch");
+    expectRuntimeError();
     renameSync(wrapperArchive, resolve("dist", "husk-sdk.tgz"));
     renameSync(nativeArchive, resolve("dist", nativeName + ".tgz"));
     console.log(
