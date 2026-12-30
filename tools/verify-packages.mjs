@@ -1,6 +1,6 @@
 // Test the actual archives, outside the checkout, with no shared node_modules.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -181,12 +181,12 @@ for (const [fn, code] of [
       ],
       { cwd: dir, timeout: 10000 },
     );
-    // Verify version mismatch between wrapper and platform package fails closed.
+    // Verify version mismatch between wrapper and platform package fails closed
+    // even when all worker exports remain intact.
     const nativePkgJson = join(dir, "node_modules", nativePkgName, "package.json");
-    writeFileSync(
-      nativePkgJson,
-      JSON.stringify({ name: nativePkgName, version: "0.0.0-mismatch", exports: { "./package.json": "./package.json" } }),
-    );
+    const nativeManifest = JSON.parse(readFileSync(nativePkgJson, "utf8"));
+    nativeManifest.version = "0.0.0-mismatch";
+    writeFileSync(nativePkgJson, JSON.stringify(nativeManifest, null, 2));
     execFileSync(
       process.execPath,
       [

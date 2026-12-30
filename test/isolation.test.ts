@@ -27,7 +27,7 @@ test("CPython has the packaged standard library", async () => {
   assert.deepEqual(
     await runCPython({
       code: [
-        "import sys, statistics, logging.config, http.server, unittest, wave, xmlrpc.client, concurrent.futures",
+        "import sys, statistics, logging.config, http.server, unittest, unittest.mock, unittest.async_case, wave, xmlrpc.client, xmlrpc.server, concurrent.futures",
         "assert statistics.median(input) == 5",
         "return [list(sys.version_info[:3]), statistics.median(input)]",
       ].join("\n"),
