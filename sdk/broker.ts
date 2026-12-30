@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { encodeInput, isJson } from "./json.ts";
-import type { Request, Json } from "./core.ts";
+import { resolveWorker, type Request, type Json } from "./core.ts";
 import type { Files } from "./vfs.ts";
 
 export class Denied extends Error {}
 export type Dispatch = (op: unknown, name: unknown, data: unknown) => Promise<Json>;
+export type DispatchRaw = (op: unknown, name: unknown, data: unknown) => Promise<string>;
 function bounded(n: number, cap: number) {
   return Number.isSafeInteger(n) && n >= 0 && n <= cap;
 }
@@ -40,7 +40,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
       throw new Denied();
     return { path, text };
   });
-  const child = spawn(fileURLToPath(import.meta.resolve("husk/worker-broker")), [], {
+  const child = spawn(resolveWorker("husk/worker-broker"), [], {
     env: { HUSK_WALL_MS: String(Math.max(1, Math.ceil(deadline - performance.now()))) },
     cwd: "/",
     stdio: ["pipe", "pipe", "ignore"],
@@ -61,7 +61,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
     signal.throwIfAborted();
     if (performance.now() >= deadline) throw new Denied();
   }
-  async function exchange(command: unknown): Promise<unknown> {
+  async function exchangeRaw(command: unknown): Promise<string> {
     check();
     child.stdin.write(JSON.stringify(command) + "\n");
     const chunks: Buffer[] = [];
@@ -78,21 +78,20 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
       if (chunk.at(-1) === 10) break;
     }
     check();
-    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    if (value === null) throw new Denied();
-    return value;
+    const raw = (chunks.length === 1 && chunks[0] ? chunks[0] : Buffer.concat(chunks, size))
+      .subarray(0, -1)
+      .toString("utf8");
+    if (raw === "null") throw new Denied();
+    return raw;
   }
-  const dispatch: Dispatch = async (op, name, data) => {
-    if (typeof name !== "string" || name.length > 256) throw new Denied();
-    if (op === "read" || op === "write") {
-      if (!fs || typeof data !== "string" || Buffer.byteLength(data) > 4194304) throw new Denied();
-      const result = await exchange({ op, name, data });
-      if (typeof result !== "string" && result !== true) throw new Denied();
-      return result;
-    }
-    if (op !== "host" || encodeInput(data) === undefined || !isJson(data)) throw new Denied();
+  async function exchange(command: unknown): Promise<unknown> {
+    return JSON.parse(await exchangeRaw(command));
+  }
+  async function runHostEncoded(name: string, data: unknown): Promise<string> {
+    if (encodeInput(data) === undefined || !isJson(data)) throw new Denied();
     const handler = grants.get(name);
-    if (!handler || (await exchange({ op, name, data: "" })) !== true) throw new Denied();
+    if (!handler || (await exchangeRaw({ op: "host", name, data: "" })) !== "true")
+      throw new Denied();
     check();
     const response = await new Promise<Json>((resolve, reject) => {
       const abort = () => reject(new Denied());
@@ -108,13 +107,40 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
     check();
     const encoded = encodeInput(response);
     if (encoded === undefined) throw new Denied();
-    return JSON.parse(encoded);
+    return encoded;
+  }
+  const dispatch: Dispatch = async (op, name, data) => {
+    if (typeof name !== "string" || name.length > 256) throw new Denied();
+    if (op === "read" || op === "write") {
+      if (!fs || typeof data !== "string" || Buffer.byteLength(data) > 4194304) throw new Denied();
+      const result = await exchange({ op, name, data });
+      if (op === "write" ? result !== true : typeof result !== "string") throw new Denied();
+      return result;
+    }
+    if (op !== "host") throw new Denied();
+    return JSON.parse(await runHostEncoded(name, data));
+  };
+  const dispatchRaw: DispatchRaw = async (op, name, data) => {
+    if (typeof name !== "string" || name.length > 256) throw new Denied();
+    if (op === "read" || op === "write") {
+      if (!fs || typeof data !== "string" || Buffer.byteLength(data) > 4194304) throw new Denied();
+      const raw = await exchangeRaw({ op, name, data });
+      if (op === "write") {
+        if (raw !== "true") throw new Denied();
+        return raw;
+      }
+      if (typeof JSON.parse(raw) !== "string") throw new Denied();
+      return raw;
+    }
+    if (op !== "host") throw new Denied();
+    return runHostEncoded(name, data);
   };
   return {
     dispatch,
+    dispatchRaw,
     async initialize() {
       if (
-        (await exchange({
+        (await exchangeRaw({
           files: initial,
           outputs,
           maxFiles: fs?.maxFiles ?? 0,
@@ -122,7 +148,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
           maxOps: fs?.maxOps ?? 0,
           grants: [...grants.keys()],
           maxCalls,
-        })) !== true
+        })) !== "true"
       )
         throw new Denied();
     },

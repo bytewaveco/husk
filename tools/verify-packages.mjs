@@ -1,6 +1,6 @@
 // Test the actual archives, outside the checkout, with no shared node_modules.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -16,6 +16,15 @@ const cases = {
   python: ["runPython", "return input + 1", null],
   cpython: ["runCPython", "return input + 1", "py"],
 };
+function expectedNative(languages) {
+  const files = ["husk-broker"];
+  if (languages.includes("python")) files.push("husk-monty");
+  if (languages.some((l) => l !== "python")) files.push("husk-wasm");
+  if (languages.includes("javascript") || languages.includes("typescript")) files.push("js.cwasm");
+  if (languages.includes("typescript")) files.push("strip.cwasm");
+  if (languages.includes("cpython")) files.push("py.cwasm");
+  return files.sort();
+}
 try {
   const selected = process.argv.slice(2);
   for (const target of selected.length ? selected : [...Object.keys(cases), "all"]) {
@@ -39,14 +48,7 @@ try {
     const languages = target === "all" ? Object.keys(cases) : [target];
     assert.deepEqual(
       readdirSync(join(path, "bin", "native")).sort(),
-      [
-        "husk-broker",
-        ...(languages.includes("python") ? ["husk-monty"] : []),
-        ...languages
-          .map((l) => cases[l][2])
-          .filter((n) => n && !(n === "js" && target === "all"))
-          .map((n) => "husk-" + n),
-      ].sort(),
+      expectedNative(languages),
     );
     const modules = readdirSync(join(path, "sdk"));
     for (const key of Object.keys(cases))
@@ -122,6 +124,86 @@ try {
       pack.size,
       "unpacked",
       pack.unpackedSize,
+    );
+  }
+
+  // Verify the cross-platform JS wrapper + native platform package layout.
+  if (!selected.length) {
+    const platformSuffix =
+      process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "");
+    const nativePkgName = "husk-" + platformSuffix;
+    const dir = join(directory, "platform-split");
+    mkdirSync(dir);
+    const wrapperPack = JSON.parse(
+      execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", dir], {
+        cwd: resolve("dist/platform/husk"),
+        encoding: "utf8",
+      }),
+    )[0];
+    const nativePack = JSON.parse(
+      execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", dir], {
+        cwd: resolve("dist/platform", nativePkgName),
+        encoding: "utf8",
+      }),
+    )[0];
+    const wrapperArchive = join(dir, wrapperPack.filename);
+    const nativeArchive = join(dir, nativePack.filename);
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        private: true,
+        type: "module",
+        dependencies: {
+          husk: "file:" + wrapperArchive,
+          [nativePkgName]: "file:" + nativeArchive,
+        },
+      }),
+    );
+    execFileSync("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"], {
+      cwd: dir,
+    });
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import assert from "node:assert/strict";
+import { runTypeScript, runJavaScript, runPython, runCPython } from "husk";
+import { filesystem } from "husk/vfs";
+for (const [fn, code] of [
+  [runTypeScript, "const x: number = input; return x + 1"],
+  [runJavaScript, "return input + 1"],
+  [runPython, "return input + 1"],
+  [runCPython, "return input + 1"],
+]) {
+  assert.deepEqual(await fn({ code, input: 6, filesystem: filesystem({ outputs: [] }) }), { ok: true, value: 7, files: {} });
+}`,
+      ],
+      { cwd: dir, timeout: 10000 },
+    );
+    // Verify version mismatch between wrapper and platform package fails closed
+    // even when all worker exports remain intact.
+    const nativePkgJson = join(dir, "node_modules", nativePkgName, "package.json");
+    const nativeManifest = JSON.parse(readFileSync(nativePkgJson, "utf8"));
+    nativeManifest.version = "0.0.0-mismatch";
+    writeFileSync(nativePkgJson, JSON.stringify(nativeManifest, null, 2));
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runJavaScript } from "husk"; const r = await runJavaScript({ code: "return 1" }); if (r.error !== "runtime") throw Error(JSON.stringify(r));`,
+      ],
+      { cwd: dir, timeout: 5000 },
+    );
+    renameSync(wrapperArchive, resolve("dist", "husk-sdk.tgz"));
+    renameSync(nativeArchive, resolve("dist", nativePkgName + ".tgz"));
+    console.log(
+      "platform-split passed",
+      "sdk packed",
+      wrapperPack.size,
+      "native packed",
+      nativePack.size,
     );
   }
 } finally {

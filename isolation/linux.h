@@ -10,10 +10,12 @@
 
 #if defined(__aarch64__)
 #define ARCH AUDIT_ARCH_AARCH64
-#define LIBDIR "/lib/aarch64-linux-gnu/"
+#define MULTIARCH_LIBDIR "/lib/aarch64-linux-gnu/"
+#define USR_MULTIARCH_LIBDIR "/usr/lib/aarch64-linux-gnu/"
 #elif defined(__x86_64__)
 #define ARCH AUDIT_ARCH_X86_64
-#define LIBDIR "/lib/x86_64-linux-gnu/"
+#define MULTIARCH_LIBDIR "/lib/x86_64-linux-gnu/"
+#define USR_MULTIARCH_LIBDIR "/usr/lib/x86_64-linux-gnu/"
 #else
 #error unsupported Linux target
 #endif
@@ -60,34 +62,81 @@ static int filter_syscalls(void) {
 static int grant(int rules, const char *path, uint64_t rights) {
     int fd = open(path, O_PATH | O_CLOEXEC);
     if (fd < 0) return -1;
-    struct landlock_path_beneath_attr rule = {.allowed_access=rights, .parent_fd=fd};
+    struct landlock_path_beneath_attr rule = {.allowed_access = rights, .parent_fd = fd};
     int rc = syscall(SYS_landlock_add_rule, rules, LANDLOCK_RULE_PATH_BENEATH, &rule, 0);
     close(fd);
     return rc;
 }
 
-static int restrict_worker(const char *worker, const char *lib) {
+static int grant_lib(int rules, const char *soname, uint64_t rights, int required) {
+    static const char *const dirs[] = {
+        MULTIARCH_LIBDIR,
+        USR_MULTIARCH_LIBDIR,
+        "/lib64/",
+        "/usr/lib64/",
+        "/usr/lib/",
+        "/lib/",
+    };
+    int granted = 0;
+    char candidate[PATH_MAX];
+    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
+        if (snprintf(candidate, sizeof candidate, "%s%s", dirs[i], soname) >= PATH_MAX)
+            return -1;
+        if (grant(rules, candidate, rights) == 0) {
+            granted = 1;
+            break;
+        }
+        if (errno != ENOENT && errno != ENOTDIR) return -1;
+    }
+    return (granted || !required) ? 0 : -1;
+}
+
+static int grant_loader(int rules, uint64_t rights) {
+#ifdef __x86_64__
+    static const char *const loaders[] = {
+        "/lib64/ld-linux-x86-64.so.2",
+        "/usr/lib64/ld-linux-x86-64.so.2",
+        MULTIARCH_LIBDIR "ld-linux-x86-64.so.2",
+    };
+#else
+    static const char *const loaders[] = {
+        "/lib/ld-linux-aarch64.so.1",
+        "/usr/lib/ld-linux-aarch64.so.1",
+        "/lib64/ld-linux-aarch64.so.1",
+        MULTIARCH_LIBDIR "ld-linux-aarch64.so.1",
+    };
+#endif
+    for (size_t i = 0; i < sizeof loaders / sizeof loaders[0]; i++) {
+        if (grant(rules, loaders[i], rights) == 0) return 0;
+        if (errno != ENOENT && errno != ENOTDIR) return -1;
+    }
+    return -1;
+}
+
+static int restrict_worker(const char *worker, const char *image, const char *strip, const char *lib) {
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
         syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) < 3) return -1;
     // ABI 3 covers all filesystem rights through TRUNCATE (bit 14).
-    struct landlock_ruleset_attr attr = {.handled_access_fs=(1ULL << 15) - 1};
+    struct landlock_ruleset_attr attr = {.handled_access_fs = (1ULL << 15) - 1};
     int rules = syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
     if (rules < 0) return -1;
     uint64_t read = LANDLOCK_ACCESS_FS_READ_FILE;
-    if (grant(rules, worker, read | LANDLOCK_ACCESS_FS_EXECUTE) ||
-        grant(rules, LIBDIR "libc.so.6", read) ||
-        grant(rules, LIBDIR "libm.so.6", read) ||
-        grant(rules, LIBDIR "libgcc_s.so.1", read) ||
-        grant(rules, LIBDIR "libpthread.so.0", read) ||
-        grant(rules, LIBDIR "libdl.so.2", read) ||
+    uint64_t rx = read | LANDLOCK_ACCESS_FS_EXECUTE;
+    if (grant(rules, worker, rx) ||
+        (image && grant(rules, image, rx)) ||
+        (strip && grant(rules, strip, rx)) ||
+        grant_lib(rules, "libc.so.6", read, 1) ||
+        grant_lib(rules, "libm.so.6", read, 1) ||
+        grant_lib(rules, "libgcc_s.so.1", read, 1) ||
+        grant_lib(rules, "libpthread.so.0", read, 0) ||
+        grant_lib(rules, "libdl.so.2", read, 0) ||
         grant(rules, "/dev/null", read | LANDLOCK_ACCESS_FS_WRITE_FILE) ||
-#ifdef __x86_64__
-        grant(rules, "/lib64/ld-linux-x86-64.so.2", read | LANDLOCK_ACCESS_FS_EXECUTE) ||
-#else
-        grant(rules, "/lib/ld-linux-aarch64.so.1", read | LANDLOCK_ACCESS_FS_EXECUTE) ||
-#endif
+        grant_loader(rules, rx) ||
         (lib && grant(rules, lib, read | LANDLOCK_ACCESS_FS_READ_DIR)) ||
-        syscall(SYS_landlock_restrict_self, rules, 0)) return -1;
+        syscall(SYS_landlock_restrict_self, rules, 0)) {
+        close(rules);
+        return -1;
+    }
     close(rules);
     return filter_syscalls();
 }

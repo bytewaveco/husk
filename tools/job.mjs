@@ -1,22 +1,21 @@
 // Single-job container. Only the operator chooses the runner. No host grants.
-import { runJavaScript, runTypeScript, runPython, runCPython } from "husk";
-import { filesystem } from "husk/vfs";
-const runners = new Map([
-  ["typescript", runTypeScript],
-  ["javascript", runJavaScript],
-  ["python", runPython],
-  ["cpython", runCPython],
-]);
+const allowed = new Set(["typescript", "javascript", "python", "cpython"]);
 const invalid = { ok: false, error: "invalid" };
 async function job() {
-  const run = runners.get(process.argv[2]);
-  if (!run) return invalid;
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of process.stdin) {
-    if ((bytes += chunk.length) > 26_214_400) return invalid;
-    chunks.push(chunk);
-  }
+  const lang = process.argv[2];
+  if (!lang || !allowed.has(lang)) return invalid;
+  const [{ run }, chunks] = await Promise.all([
+    import("husk/" + lang),
+    (async () => {
+      const parts = [];
+      let bytes = 0;
+      for await (const chunk of process.stdin) {
+        if ((bytes += chunk.length) > 26_214_400) throw Error("too large");
+        parts.push(chunk);
+      }
+      return parts;
+    })(),
+  ]);
   const request = JSON.parse(
     new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(chunks)),
   );
@@ -31,6 +30,7 @@ async function job() {
     return invalid;
   if (request.filesystem !== undefined) {
     if (!Array.isArray(request.filesystem?.outputs)) return invalid;
+    const { filesystem } = await import("husk/vfs");
     request.filesystem = filesystem(request.filesystem);
   }
   return run(request);

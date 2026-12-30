@@ -53,9 +53,12 @@ const metadata = {
   date: new Date().toISOString(),
   count,
   bytes: {
-    javascript: statSync("bin/native/husk-js").size,
-    cpython: statSync("bin/native/husk-py").size,
-    typescript: statSync("bin/native/husk-ts").size,
+    javascript: statSync("bin/native/husk-wasm").size + statSync("bin/native/js.cwasm").size,
+    cpython: statSync("bin/native/husk-wasm").size + statSync("bin/native/py.cwasm").size,
+    typescript:
+      statSync("bin/native/husk-wasm").size +
+      statSync("bin/native/js.cwasm").size +
+      statSync("bin/native/strip.cwasm").size,
     python: statSync("bin/native/husk-monty").size,
     launcher: statSync("bin/husk-ts").size,
     pythonEngine: "@pydantic/monty 1.7.0",

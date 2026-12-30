@@ -87,6 +87,18 @@ test("watchdog and abort events stop requests", async () => {
   const running = runPython({ code: "while True: pass", signal: controller.signal });
   controller.abort();
   assert.deepEqual(await running, { ok: false, error: "cancelled" });
+  // Cancel an actively executing Monty batch mid-flight and immediately admit replacement work.
+  const active = new AbortController();
+  const batch = Array.from({ length: 8 }, () =>
+    runPython({ code: "while True: pass", signal: active.signal }),
+  );
+  setTimeout(() => active.abort(), 15);
+  for (const res of await Promise.all(batch))
+    assert.deepEqual(res, { ok: false, error: "cancelled" });
+  for (const res of await Promise.all(
+    Array.from({ length: 8 }, (_, i) => runPython({ code: "return input", input: i })),
+  ))
+    assert.equal(res.ok, true);
   assert.deepEqual(await runJavaScript({ ...js, signal: controller.signal }), {
     ok: false,
     error: "cancelled",
