@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
@@ -88,7 +88,7 @@ export function resolveWorker(specifier: string): string {
     // searches node_modules directories only, never NODE_PATH or global folders.
     const native = findPackageJSON(platformPkg, pathToFileURL(manifest));
     if (!native) throw Error("Missing " + platformPkg);
-    manifest = native;
+    manifest = realpathSync(native);
     worker = workersOf(manifest)[subpath];
   }
   if (typeof worker !== "string") throw Error("Missing worker " + specifier);
