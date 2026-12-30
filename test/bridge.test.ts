@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runJavaScript, runTypeScript, runPython, runCPython } from "husk";
-import { filesystem } from "husk/vfs";
-import { capability } from "husk/host";
-import type { Request, Json } from "husk/core";
+import { runJavaScript, runTypeScript, runPython, runCPython } from "@bytewaveco/husk";
+import { filesystem } from "@bytewaveco/husk/vfs";
+import { capability } from "@bytewaveco/husk/host";
+import type { Request, Json } from "@bytewaveco/husk/core";
 import { assertImplementation } from "@bytewaveco/pudding/model";
 
 const asText = (v: unknown) => {

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { canStart, permits, settle, type Phase } from "./policy.ts";
@@ -53,9 +54,8 @@ const statuses: Record<number, Failure> = {
 };
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const workerPaths = new Map<string, string>();
-const platformPkg =
-  "husk-" + process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "");
-let ownVersion: string | undefined;
+const packageName = "@bytewaveco/husk";
+const platformPkg = packageName + "-" + process.platform + "-" + process.arch;
 
 function readPackageVersion(manifestPath: string): string | undefined {
   try {
@@ -75,16 +75,18 @@ export function resolveWorker(specifier: string): string {
     // packages can never override a self-contained installation.
     resolved = fileURLToPath(import.meta.resolve(specifier));
   } catch {
-    const subpath = specifier.startsWith("husk/") ? specifier.slice(5) : specifier;
-    const expected = (ownVersion ??= readPackageVersion(
-      fileURLToPath(new URL("../package.json", import.meta.url)),
-    ));
-    const nativeVersion = readPackageVersion(
-      fileURLToPath(import.meta.resolve(platformPkg + "/package.json")),
-    );
-    if (!expected || nativeVersion !== expected)
+    // Look the platform package up from the installed husk package, not from this
+    // module: a bundler may have moved this code, and pnpm does not hoist the
+    // platform package to where the application could see it.
+    const manifest = fileURLToPath(import.meta.resolve(packageName + "/package.json"));
+    const native = createRequire(manifest);
+    const expected = readPackageVersion(manifest);
+    if (
+      !expected ||
+      readPackageVersion(native.resolve(platformPkg + "/package.json")) !== expected
+    )
       throw Error("Mismatched platform worker package version");
-    resolved = fileURLToPath(import.meta.resolve(platformPkg + "/" + subpath));
+    resolved = native.resolve(platformPkg + specifier.slice(packageName.length));
   }
   workerPaths.set(specifier, resolved);
   return resolved;

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
-import { runJavaScript, runTypeScript, runPython, runCPython } from "husk";
-import { filesystem } from "husk/vfs";
-import { capability } from "husk/host";
+import { runJavaScript, runTypeScript, runPython, runCPython } from "@bytewaveco/husk";
+import { filesystem } from "@bytewaveco/husk/vfs";
+import { capability } from "@bytewaveco/husk/host";
 const runs = [runJavaScript, runTypeScript, runPython, runCPython];
 const text = (v) => {
   assert.equal(typeof v, "string");

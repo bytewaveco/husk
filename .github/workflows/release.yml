@@ -1,0 +1,41 @@
+name: Release
+
+# Publishes @bytewaveco/husk and its native packages at the version in package.json.
+# CI builds and tests every platform first, so nothing is uploaded unless all pass.
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Do everything except upload
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: npm-*
+          path: dist
+          merge-multiple: true
+      - run: node tools/publish.mjs ${{ inputs.dry-run && '--dry-run' || '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # npm only accepts provenance from public repositories.
+          NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}

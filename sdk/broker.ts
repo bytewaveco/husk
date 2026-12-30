@@ -40,7 +40,7 @@ export function startBroker(request: Request, signal: AbortSignal, deadline: num
       throw new Denied();
     return { path, text };
   });
-  const child = spawn(resolveWorker("husk/worker-broker"), [], {
+  const child = spawn(resolveWorker("@bytewaveco/husk/worker-broker"), [], {
     env: { HUSK_WALL_MS: String(Math.max(1, Math.ceil(deadline - performance.now()))) },
     cwd: "/",
     stdio: ["pipe", "pipe", "ignore"],

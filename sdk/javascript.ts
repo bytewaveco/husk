@@ -1,6 +1,6 @@
 import { execute, wasm, type Request, type Result } from "./core.ts";
 export type { Request, Result, Failure, Json } from "./core.ts";
-const runner = wasm("husk/worker-js", "javascript");
+const runner = wasm("@bytewaveco/husk/worker-js", "javascript");
 export function run(request: Request): Promise<Result> {
   return execute(request, runner);
 }

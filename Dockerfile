@@ -42,7 +42,7 @@ RUN --mount=type=cache,id=husk-downloads,target=/tmp/husk-cache \
 # browser Wasm artifacts, duplicate native binary, source maps, and types.
 ARG TARGET=all
 RUN case "$TARGET" in all|typescript|javascript|python|cpython) ;; *) exit 1;; esac \
-    && mkdir -p /app/node_modules \
+    && mkdir -p /app \
     && if [ "$TARGET" = "all" ] || [ "$TARGET" = "python" ]; then \
          cp package*.json /app/ && cd /app \
          && npm ci --omit=dev --offline --ignore-scripts --no-audit --no-fund \
@@ -50,7 +50,8 @@ RUN case "$TARGET" in all|typescript|javascript|python|cpython) ;; *) exit 1;; e
                    node_modules/@pydantic/monty/dist/worker \
                    node_modules/@bytecodealliance; \
        fi \
-    && cp -r "/work/dist/$TARGET" /app/node_modules/husk \
+    && mkdir -p /app/node_modules/@bytewaveco \
+    && cp -r "/work/dist/$TARGET" /app/node_modules/@bytewaveco/husk \
     && find /app/node_modules \( -name '*.map' -o -name '*.d.ts' \) -delete
 
 FROM scratch AS packages
