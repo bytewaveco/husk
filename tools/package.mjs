@@ -1,21 +1,35 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, copyFileSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 
-const { name, version, engines, type, sideEffects, dependencies } = JSON.parse(
-  readFileSync("package.json", "utf8"),
-);
+const {
+  name,
+  version,
+  description,
+  keywords,
+  homepage,
+  bugs,
+  license,
+  repository,
+  publishConfig,
+  engines,
+  type,
+  sideEffects,
+  dependencies,
+} = JSON.parse(readFileSync("package.json", "utf8"));
 const targets = ["typescript", "javascript", "python", "cpython"];
 const requested = process.argv.slice(2);
 if (requested.some((lang) => !targets.includes(lang))) throw Error("Invalid SDK target");
 execFileSync("node_modules/.bin/tsrs", ["-p", "tsconfig.build.json"], { stdio: "inherit" });
 
-const platformSuffix =
-  process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "");
-const allPlatformPackages = [
-  "husk-darwin-arm64",
-  "husk-linux-arm64-gnu",
-  "husk-linux-x64-gnu",
-];
+// Fix the version in the code itself, so that it survives bundling.
+const versioned = readFileSync(".runtime/sdk/version.js", "utf8").replace('"source"', JSON.stringify(version));
+if (!versioned.includes(JSON.stringify(version))) throw Error("Could not set the SDK version");
+writeFileSync(".runtime/sdk/version.js", versioned);
+
+const platformSuffix = process.platform + "-" + process.arch;
+const allPlatformPackages = ["darwin-arm64", "linux-arm64", "linux-x64"].map(
+  (suffix) => name + "-" + suffix,
+);
 
 function copySdkFiles(dir, languages, includeIndex) {
   for (const file of [
@@ -27,6 +41,7 @@ function copySdkFiles(dir, languages, includeIndex) {
     "vfs",
     "limits",
     "policy",
+    "version",
     ...languages,
     ...(includeIndex ? ["index"] : []),
   ]) {
@@ -87,6 +102,7 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
     "./core": "./sdk/public.js",
     "./vfs": "./sdk/vfs.js",
     "./host": "./sdk/host.js",
+    "./package.json": "./package.json",
   };
   for (const language of languages) {
     exports["./" + language] = "./sdk/" + language + ".js";
@@ -100,6 +116,7 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
         name,
         version,
         private: true,
+        license,
         type,
         sideEffects,
         engines,
@@ -116,15 +133,16 @@ for (const target of requested.length ? requested : [...targets, "all"]) {
     ) + "\n",
   );
   copyFileSync("README.md", dir + "/README.md");
+  copyFileSync("LICENSE", dir + "/LICENSE");
   console.log("Built", dir);
 }
 
-// Cross-platform registry layout: tiny platform-independent JS wrapper +
-// platform-specific native package selected via optionalDependencies.
+// The published packages: a small platform-independent SDK, and one native
+// package per platform that npm selects through optionalDependencies. The SDK
+// refuses a native package of any other version, so they are released together.
 if (!requested.length) {
   const wrapperDir = "dist/platform/husk";
-  const nativePkgName = "husk-" + platformSuffix;
-  const nativeDir = "dist/platform/" + nativePkgName;
+  const nativeDir = "dist/platform/husk-" + platformSuffix;
   rmSync("dist/platform", { recursive: true, force: true });
   mkdirSync(wrapperDir + "/sdk", { recursive: true });
   cpSync("notices", wrapperDir + "/notices", { recursive: true });
@@ -134,6 +152,7 @@ if (!requested.length) {
     "./core": "./sdk/public.js",
     "./vfs": "./sdk/vfs.js",
     "./host": "./sdk/host.js",
+    "./package.json": "./package.json",
   };
   for (const language of targets) wrapperExports["./" + language] = "./sdk/" + language + ".js";
   writeFileSync(
@@ -142,7 +161,13 @@ if (!requested.length) {
       {
         name,
         version,
-        private: true,
+        description,
+        keywords,
+        homepage,
+        bugs,
+        license,
+        repository,
+        publishConfig,
         type,
         sideEffects,
         engines,
@@ -155,17 +180,28 @@ if (!requested.length) {
     ) + "\n",
   );
   copyFileSync("README.md", wrapperDir + "/README.md");
+  copyFileSync("LICENSE", wrapperDir + "/LICENSE");
 
   const nativeExports = { "./package.json": "./package.json" };
   copyNativeAssets(nativeDir, targets, nativeExports);
   cpSync("notices", nativeDir + "/notices", { recursive: true });
+  copyFileSync("LICENSE", nativeDir + "/LICENSE");
+  writeFileSync(
+    nativeDir + "/README.md",
+    `# ${name}-${platformSuffix}\n\nNative workers for [${name}](https://www.npmjs.com/package/${name}) on ${platformSuffix}. Install that package instead of this one.\n`,
+  );
   writeFileSync(
     nativeDir + "/package.json",
     JSON.stringify(
       {
-        name: nativePkgName,
+        name: name + "-" + platformSuffix,
         version,
-        private: true,
+        description: `Native ${name} workers for ${platformSuffix}`,
+        homepage,
+        bugs,
+        license,
+        repository,
+        publishConfig,
         type,
         os: [process.platform],
         cpu: [process.arch],

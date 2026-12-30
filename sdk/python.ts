@@ -17,7 +17,7 @@ function getPool(mod: MontyModule): Promise<MontyPool> {
     // maxCheckoutsPerWorker: 1 guarantees a fresh disposable subprocess per
     // request while avoiding repeated NativePool/runtime creation overhead.
     sharedPool = mod.Monty.create({
-      binaryPath: resolveWorker("husk/worker-monty"),
+      binaryPath: resolveWorker("@bytewaveco/husk/worker-monty"),
       minProcesses: 0,
       maxProcesses: 8,
       maxCheckoutsPerWorker: 1,

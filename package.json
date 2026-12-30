@@ -1,7 +1,29 @@
 {
-  "name": "husk",
+  "name": "@bytewaveco/husk",
   "version": "0.3.0-rc.1",
   "private": true,
+  "description": "Run untrusted TypeScript, JavaScript and Python in disposable sandboxed workers",
+  "keywords": [
+    "isolation",
+    "javascript",
+    "python",
+    "quickjs",
+    "sandbox",
+    "typescript",
+    "untrusted-code",
+    "wasm"
+  ],
+  "homepage": "https://github.com/bytewaveco/husk#readme",
+  "bugs": "https://github.com/bytewaveco/husk/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bytewaveco/husk.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "rc"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -17,7 +39,8 @@
     "./cpython": "./sdk/cpython.ts",
     "./worker-ts": "./bin/husk-ts",
     "./worker-monty": "./bin/husk-monty",
-    "./worker-broker": "./bin/husk-broker"
+    "./worker-broker": "./bin/husk-broker",
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "node tools/build.mjs",

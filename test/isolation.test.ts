@@ -4,8 +4,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCPython, runPython, runTypeScript } from "husk";
-import { filesystem } from "husk/vfs";
+import { runCPython, runPython, runTypeScript } from "@bytewaveco/husk";
+import { filesystem } from "@bytewaveco/husk/vfs";
 
 test("launcher enforces OS policy and its own deadline without a JS timer", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "husk-guard-"));

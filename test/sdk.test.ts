@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { runCPython, runJavaScript, runTypeScript, runPython } from "husk";
-import { run as runTS } from "husk/typescript";
-import { run as runPy } from "husk/python";
-import { run as runJS } from "husk/javascript";
+import { runCPython, runJavaScript, runTypeScript, runPython } from "@bytewaveco/husk";
+import { run as runTS } from "@bytewaveco/husk/typescript";
+import { run as runPy } from "@bytewaveco/husk/python";
+import { run as runJS } from "@bytewaveco/husk/javascript";
 import { assertImplementation } from "@bytewaveco/pudding/model";
 
 const js = { code: "return input" } as const;
@@ -231,7 +231,7 @@ test("input is bounded before serialization, without running accessors", async (
       return 42;
     },
   };
-  let many: import("husk").Json = "leaf";
+  let many: import("@bytewaveco/husk").Json = "leaf";
   for (let i = 0; i < 30; i++) many = [many, many];
   for (const input of [accessor, many, new Array<number>(10000000), [1, NaN]]) {
     assert.deepEqual(await runJS({ ...js, input }), { ok: false, error: "invalid" });

@@ -1,7 +1,7 @@
-import { run as runTypeScript } from "husk/typescript";
-import { run as runPython } from "husk/python";
-import { filesystem } from "husk/vfs";
-import { capability } from "husk/host";
+import { run as runTypeScript } from "@bytewaveco/husk/typescript";
+import { run as runPython } from "@bytewaveco/husk/python";
+import { filesystem } from "@bytewaveco/husk/vfs";
+import { capability } from "@bytewaveco/husk/host";
 
 function text(value: unknown) {
   if (typeof value !== "string") throw new TypeError("Expected text");

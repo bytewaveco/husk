@@ -1,0 +1,100 @@
+name: CI
+
+# Release calls this workflow too, and publishes the packages it uploads.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'CI' }}
+
+jobs:
+  # The Dockerfile builds on Debian 12, so the workers do not need a newer glibc
+  # than that. Its build stage runs the type check, tests, laws and package checks.
+  linux:
+    name: linux-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: docker build --tag husk:review .
+      - run: node tools/test-container.mjs
+      - run: docker build --target packages --output type=local,dest=dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-linux-${{ matrix.arch }}
+          path: dist/husk-linux-${{ matrix.arch }}.tgz
+          if-no-files-found: error
+      # The SDK package is the same on every platform, so one job uploads it.
+      - if: matrix.arch == 'x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-sdk
+          path: dist/husk-sdk.tgz
+          if-no-files-found: error
+
+  macos:
+    name: darwin-arm64
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Blood 0.0.26
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=blood-0.0.26-macos-arm64.tar.gz
+          curl --fail --location --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive"
+          echo "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028  $archive" | shasum -a 256 --check
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          bin=$(dirname "$(find "$PWD/blood" -type f -name blood | head -1)")
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/blood" --version
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            strip
+            engine/runtime
+      - run: node tools/notices.mjs --check
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm run check
+      - run: npm test
+      - run: npm run laws -- --no-cache
+      - run: node example.ts && node bench/soak.mjs
+      - run: blood check && blood test && blood lint --dead
+        working-directory: broker
+      - run: blood check && blood test && blood lint --dead
+        working-directory: engine
+      # The package checks install offline from this cache, and bundle with esbuild.
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/cache" --ignore-scripts --no-audit --no-fund @pydantic/monty@1.7.0
+          npm install --prefix "$RUNNER_TEMP/bundler" --ignore-scripts --no-audit --no-fund esbuild@0.28
+          ESBUILD_ROOT="$RUNNER_TEMP/bundler" npm run test:packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-darwin-arm64
+          path: dist/husk-darwin-arm64.tgz
+          if-no-files-found: error

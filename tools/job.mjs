@@ -5,7 +5,7 @@ async function job() {
   const lang = process.argv[2];
   if (!lang || !allowed.has(lang)) return invalid;
   const [{ run }, chunks] = await Promise.all([
-    import("husk/" + lang),
+    import("@bytewaveco/husk/" + lang),
     (async () => {
       const parts = [];
       let bytes = 0;
@@ -30,7 +30,7 @@ async function job() {
     return invalid;
   if (request.filesystem !== undefined) {
     if (!Array.isArray(request.filesystem?.outputs)) return invalid;
-    const { filesystem } = await import("husk/vfs");
+    const { filesystem } = await import("@bytewaveco/husk/vfs");
     request.filesystem = filesystem(request.filesystem);
   }
   return run(request);

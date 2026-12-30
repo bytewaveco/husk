@@ -3,6 +3,7 @@
 !tsconfig*.json
 !*.ts
 !README.md
+!LICENSE
 !sdk/*.ts
 !tools/*.mjs
 !test/*.ts

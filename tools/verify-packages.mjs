@@ -1,7 +1,7 @@
 // Test the actual archives, outside the checkout, with no shared node_modules.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { dirname, resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -44,7 +44,7 @@ try {
       ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", archive],
       { cwd: dir },
     );
-    const path = join(dir, "node_modules/husk");
+    const path = join(dir, "node_modules/@bytewaveco/husk");
     const languages = target === "all" ? Object.keys(cases) : [target];
     assert.deepEqual(
       readdirSync(join(path, "bin", "native")).sort(),
@@ -55,7 +55,7 @@ try {
       assert.equal(modules.includes(key + ".js"), languages.includes(key));
     for (const lang of languages) {
       const [fn, code, worker] = cases[lang];
-      const program = `import { ${fn} } from "husk";\nimport {run} from "husk/${lang}";\nimport assert from "node:assert/strict";\nassert.equal(run,${fn});\nassert.deepEqual(await run({code:${JSON.stringify(code)},input:6}),{ok:true,value:7});`;
+      const program = `import { ${fn} } from "@bytewaveco/husk";\nimport {run} from "@bytewaveco/husk/${lang}";\nimport assert from "node:assert/strict";\nassert.equal(run,${fn});\nassert.deepEqual(await run({code:${JSON.stringify(code)},input:6}),{ok:true,value:7});`;
       const script =
         worker === "ts" || worker === "js"
           ? 'return host("test",fs.readText("/input/name"))'
@@ -64,9 +64,9 @@ try {
         join(dir, "consumer.mjs"),
         program +
           `
-      import {filesystem} from "husk/vfs"
-      import {capability} from "husk/host"
-      import {limits} from "husk/core"
+      import {filesystem} from "@bytewaveco/husk/vfs"
+      import {capability} from "@bytewaveco/husk/host"
+      import {limits} from "@bytewaveco/husk/core"
       assert.equal(limits.hostCalls,64)
       const result=await run({code:${JSON.stringify(script)},filesystem:filesystem({files:{"/input/name":"test"},outputs:[]}),host:{test:capability({parse:v=>v,run:v=>v+"!",result:v=>v})}})
       assert.deepEqual(result,{ok:true,value:"test!",files:{}})
@@ -75,7 +75,7 @@ try {
       execFileSync(process.execPath, ["consumer.mjs"], { cwd: dir, timeout: 5000 });
       writeFileSync(
         join(dir, "consumer.mts"),
-        `import { ${fn}, type Result } from "husk";import {run} from "husk/${lang}"; const result:Result=await run({code:"return 1"});void ${fn};void result;`,
+        `import { ${fn}, type Result } from "@bytewaveco/husk";import {run} from "@bytewaveco/husk/${lang}"; const result:Result=await run({code:"return 1"});void ${fn};void result;`,
       );
       execFileSync(
         resolve("node_modules/.bin/tsrs"),
@@ -86,7 +86,7 @@ try {
         const bundle = bundler.buildSync({
           absWorkingDir: dir,
           stdin: {
-            contents: `import { ${fn} } from "husk";const result=await ${fn}({code:${JSON.stringify(code)},input:6});if(result.value!==7)throw Error(JSON.stringify(result))`,
+            contents: `import { ${fn} } from "@bytewaveco/husk";const result=await ${fn}({code:${JSON.stringify(code)},input:6});if(result.value!==7)throw Error(JSON.stringify(result))`,
             resolveDir: dir,
           },
           bundle: true,
@@ -99,7 +99,7 @@ try {
         const js = bundle.outputFiles[0].text;
         assert.equal(js.includes("@pydantic/monty"), lang === "python");
         for (const id of ["ts", "js", "py"])
-          assert.equal(js.includes("husk/worker-" + id), worker === id);
+          assert.equal(js.includes("@bytewaveco/husk/worker-" + id), worker === id);
         writeFileSync(join(dir, "bundle.mjs"), js);
         execFileSync(process.execPath, ["bundle.mjs"], { cwd: dir, timeout: 5000 });
       }
@@ -111,7 +111,7 @@ try {
       [
         "--input-type=module",
         "-e",
-        `import {run} from "husk/${languages[0]}";const result=await run({code:"return 1", filesystem:{files:[],outputs:[],maxFiles:1,maxBytes:10,maxOps:2}});if(result.error!=="runtime")throw Error(JSON.stringify(result))`,
+        `import {run} from "@bytewaveco/husk/${languages[0]}";const result=await run({code:"return 1", filesystem:{files:[],outputs:[],maxFiles:1,maxBytes:10,maxOps:2}});if(result.error!=="runtime")throw Error(JSON.stringify(result))`,
       ],
       { cwd: dir, timeout: 5000 },
     );
@@ -129,9 +129,8 @@ try {
 
   // Verify the cross-platform JS wrapper + native platform package layout.
   if (!selected.length) {
-    const platformSuffix =
-      process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "");
-    const nativePkgName = "husk-" + platformSuffix;
+    const nativeName = "husk-" + process.platform + "-" + process.arch;
+    const nativePkgName = "@bytewaveco/" + nativeName;
     const dir = join(directory, "platform-split");
     mkdirSync(dir);
     const wrapperPack = JSON.parse(
@@ -142,7 +141,7 @@ try {
     )[0];
     const nativePack = JSON.parse(
       execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", dir], {
-        cwd: resolve("dist/platform", nativePkgName),
+        cwd: resolve("dist/platform", nativeName),
         encoding: "utf8",
       }),
     )[0];
@@ -154,7 +153,7 @@ try {
         private: true,
         type: "module",
         dependencies: {
-          husk: "file:" + wrapperArchive,
+          "@bytewaveco/husk": "file:" + wrapperArchive,
           [nativePkgName]: "file:" + nativeArchive,
         },
       }),
@@ -168,8 +167,8 @@ try {
         "--input-type=module",
         "-e",
         `import assert from "node:assert/strict";
-import { runTypeScript, runJavaScript, runPython, runCPython } from "husk";
-import { filesystem } from "husk/vfs";
+import { runTypeScript, runJavaScript, runPython, runCPython } from "@bytewaveco/husk";
+import { filesystem } from "@bytewaveco/husk/vfs";
 for (const [fn, code] of [
   [runTypeScript, "const x: number = input; return x + 1"],
   [runJavaScript, "return input + 1"],
@@ -181,23 +180,57 @@ for (const [fn, code] of [
       ],
       { cwd: dir, timeout: 10000 },
     );
+    // Move the platform package to where only husk itself can resolve it, as
+    // pnpm lays it out. Bundled code must still find it from the application.
+    const nested = join(dir, "node_modules/@bytewaveco/husk/node_modules", nativePkgName);
+    mkdirSync(dirname(nested), { recursive: true });
+    renameSync(join(dir, "node_modules", nativePkgName), nested);
+    const nestedProgram = `import { runJavaScript } from "@bytewaveco/husk"; const r = await runJavaScript({ code: "return input", input: 7 }); if (r.value !== 7) throw Error(JSON.stringify(r));`;
+    execFileSync(process.execPath, ["--input-type=module", "-e", nestedProgram], {
+      cwd: dir,
+      timeout: 5000,
+    });
+    const expectRuntimeError = (env) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { runJavaScript } from "@bytewaveco/husk"; const r = await runJavaScript({ code: "return 1" }); if (r.error !== "runtime") throw Error(JSON.stringify(r));`,
+        ],
+        { cwd: dir, timeout: 5000, env: { ...process.env, ...env } },
+      );
+    // Without the platform package, a copy in a global folder must not be used.
+    const elsewhere = join(dir, "global");
+    mkdirSync(join(elsewhere, "@bytewaveco"), { recursive: true });
+    renameSync(nested, join(elsewhere, nativePkgName));
+    expectRuntimeError({ NODE_PATH: elsewhere });
+    renameSync(join(elsewhere, nativePkgName), nested);
+    if (bundler) {
+      bundler.buildSync({
+        absWorkingDir: dir,
+        stdin: { contents: nestedProgram, resolveDir: dir },
+        bundle: true,
+        format: "esm",
+        platform: "node",
+        external: ["@pydantic/monty"],
+        outfile: "build/server/bundle.mjs",
+      });
+      execFileSync(process.execPath, ["build/server/bundle.mjs"], { cwd: dir, timeout: 5000 });
+    }
     // Verify version mismatch between wrapper and platform package fails closed
     // even when all worker exports remain intact.
-    const nativePkgJson = join(dir, "node_modules", nativePkgName, "package.json");
-    const nativeManifest = JSON.parse(readFileSync(nativePkgJson, "utf8"));
-    nativeManifest.version = "0.0.0-mismatch";
-    writeFileSync(nativePkgJson, JSON.stringify(nativeManifest, null, 2));
-    execFileSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import { runJavaScript } from "husk"; const r = await runJavaScript({ code: "return 1" }); if (r.error !== "runtime") throw Error(JSON.stringify(r));`,
-      ],
-      { cwd: dir, timeout: 5000 },
-    );
+    const setVersion = (path, version) => {
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify({ ...manifest, version }, null, 2));
+    };
+    setVersion(join(nested, "package.json"), "0.0.0-mismatch");
+    expectRuntimeError();
+    // The code's own version counts, not that of the wrapper installed beside it.
+    setVersion(join(dir, "node_modules/@bytewaveco/husk/package.json"), "0.0.0-mismatch");
+    expectRuntimeError();
     renameSync(wrapperArchive, resolve("dist", "husk-sdk.tgz"));
-    renameSync(nativeArchive, resolve("dist", nativePkgName + ".tgz"));
+    renameSync(nativeArchive, resolve("dist", nativeName + ".tgz"));
     console.log(
       "platform-split passed",
       "sdk packed",
