@@ -4,7 +4,7 @@ Husk is released under the [MIT License](../LICENSE). Its packages also contain 
 
 | Software | Used for | License |
 | --- | --- | --- |
-| [Blood 0.0.26](https://github.com/anomalyco/blood) | Runtime and standard library in the worker and broker | [MIT](Blood-LICENSE), with [its own third-party notices](THIRD-PARTY-NOTICES.md) and [Unicode data](UNICODE-LICENSE.txt) |
+| [Blood 0.0.28](https://github.com/anomalyco/blood) | Runtime and standard library in the worker and broker | [MIT](Blood-LICENSE), with [its own third-party notices](THIRD-PARTY-NOTICES.md) and [Unicode data](UNICODE-LICENSE.txt) |
 | [Wasmtime 52.0.1](https://github.com/bytecodealliance/wasmtime) | Running WebAssembly | [Apache-2.0 WITH LLVM-exception](Wasmtime-LICENSE) |
 | [SWC](https://github.com/swc-project/swc) (`swc_fast_ts_strip` 23.0.2) | Stripping TypeScript types | [Apache-2.0](RUST-CRATES.md) |
 | [Rust crates](RUST-CRATES.md) | Dependencies of SWC and Wasmtime | Listed one by one, with their texts |
