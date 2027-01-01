@@ -58,12 +58,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Install Blood 0.0.28
+      - name: Install Blood 0.0.30
         working-directory: ${{ runner.temp }}
         run: |
-          archive=blood-0.0.28-macos-arm64.tar.gz
-          curl --fail --location --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive"
-          echo "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  $archive" | shasum -a 256 --check
+          archive=blood-0.0.30-macos-arm64.tar.gz
+          curl --fail --location --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.30/$archive"
+          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $archive" | shasum -a 256 --check
           mkdir blood
           tar -xzf "$archive" -C blood
           bin=$(dirname "$(find "$PWD/blood" -type f -name blood | head -1)")

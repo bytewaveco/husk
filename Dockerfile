@@ -10,15 +10,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo build --locked --release --manifest-path engine/runtime/Cargo.toml
 
 FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
-RUN apt-get update && apt-get install -y --no-install-recommends clang-16 build-essential ca-certificates curl xz-utils unzip zip \
-    && rm -rf /var/lib/apt/lists/* && ln -s /usr/bin/clang-16 /usr/local/bin/clang
+RUN apt-get update && apt-get install -y --no-install-recommends clang-19 lld-19 build-essential ca-certificates curl xz-utils unzip zip \
+    && rm -rf /var/lib/apt/lists/* && ln -s /usr/bin/clang-19 /usr/local/bin/clang
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
-      arm64) a=arm64; sha=657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce;; \
-      amd64) a=x86_64; sha=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b;; \
+      arm64) a=arm64; sha=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387;; \
+      amd64) a=x86_64; sha=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab;; \
       *) exit 1;; \
     esac \
-    && curl -fLsS --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-$a.tar.gz -o /tmp/blood.tar.gz \
+    && curl -fLsS --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-$a.tar.gz -o /tmp/blood.tar.gz \
     && echo "$sha  /tmp/blood.tar.gz" | sha256sum -c - \
     && mkdir /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood && rm /tmp/blood.tar.gz
 ENV PATH=/opt/blood/bin:/opt/blood:$PATH

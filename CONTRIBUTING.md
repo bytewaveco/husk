@@ -4,7 +4,7 @@
 
 ## Developing
 
-You need Node 24, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Rust 1.99.1 with the `wasm32-wasip1` target, CMake, Clang, curl, unzip and tar. On macOS, Clang comes with the Xcode command line tools. To build for Linux without any of these, [use the Dockerfile](docs/containers.md).
+You need Node 24, [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30), Rust 1.99.1 with the `wasm32-wasip1` target, CMake, Clang, curl, unzip and tar. Use Apple Clang 17+ on Apple Silicon, Clang 18+ on Linux arm64 and Clang 16+ on Linux x64. To build for Linux without any of these, [use the Dockerfile](docs/containers.md).
 
 ```sh
 npm ci --ignore-scripts
